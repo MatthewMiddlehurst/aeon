@@ -9,9 +9,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from _policy import (  # noqa: E402
+    HIDDEN_REPLY_MARKER,
     INACTIVE_WARNING_MARKER,
+    claim_release_action,
     gate_decision,
     has_ai_disclosure,
+    hidden_comment_reply,
     inactive_draft_action,
     inactive_draft_warning,
     referenced_numbers,
@@ -137,3 +140,20 @@ def test_inactive_draft_action():
 def test_inactive_draft_warning_marker():
     """Test the warning comment can be found again by the sweep."""
     assert inactive_draft_warning().startswith(INACTIVE_WARNING_MARKER)
+
+
+def test_claim_release_action():
+    """Test releasing claims without a pull request."""
+    week = timedelta(days=7)
+    assert claim_release_action(NOW, NOW - week, False) == "release"
+    assert claim_release_action(NOW, NOW - timedelta(days=6), False) == "none"
+    assert claim_release_action(NOW, NOW - week, True) == "none"
+    # assigned by a maintainer
+    assert claim_release_action(NOW, None, False) == "none"
+
+
+def test_hidden_comment_reply_marker():
+    """Test the reply to a hidden comment can be found again for the same user."""
+    reply = hidden_comment_reply("alice")
+    assert HIDDEN_REPLY_MARKER.format(login="alice") in reply
+    assert HIDDEN_REPLY_MARKER.format(login="bob") not in reply

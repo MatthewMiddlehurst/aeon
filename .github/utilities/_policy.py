@@ -16,6 +16,7 @@ AUTOMATION_START = datetime(2026, 10, 1, tzinfo=timezone.utc)
 BOT_LOGIN = "aeon-actions-bot[bot]"
 UNREVIEWED_AI_LABEL = "unreviewed AI"
 GOOD_FIRST_ISSUE_LABEL = "good first issue"
+NEEDS_DISCUSSION_LABEL = "needs discussion"
 
 # whether users with write access to the repository are exempt from each check
 WRITE_ACCESS_EXEMPT = {
@@ -23,6 +24,8 @@ WRITE_ACCESS_EXEMPT = {
     "good_first_issue_ai": True,
     "unreviewed_ai": True,
     "inactive_draft": True,
+    "comment_hiding": True,
+    "claim_release": True,
 }
 
 DOCS_URL = "https://www.aeon-toolkit.org/en/latest/contributing.html"
@@ -30,6 +33,8 @@ AI_POLICY_URL = "https://www.aeon-toolkit.org/en/latest/contributing/ai_policy.h
 DISCORD_URL = "https://discord.gg/D6rzqHGKRJ"
 # identifies the bot comment warning that an inactive draft will be closed
 INACTIVE_WARNING_MARKER = "<!-- aeon-inactive-draft-warning -->"
+# identifies the bot reply to a user's hidden comments in a thread
+HIDDEN_REPLY_MARKER = "<!-- aeon-hidden-comment-reply: {login} -->"
 # pull request timeline events which count as activity by the user who caused them.
 # events such as "mentioned" name the user they happened to instead
 AUTHOR_ACTIVITY_EVENTS = {
@@ -173,6 +178,28 @@ def inactive_draft_action(now, last_activity, warned_at, days=TIMER_DAYS):
     return "warn" if now - last_activity >= limit else "none"
 
 
+def claim_release_action(now, claimed_at, has_open_pr, days=TIMER_DAYS):
+    """Decide whether to release an issue claimed by a contributor.
+
+    Parameters
+    ----------
+    now : datetime
+    claimed_at : datetime or None
+        When the contributor claimed the issue, or None if a maintainer assigned them.
+    has_open_pr : bool
+        Whether the contributor has an open pull request linked to the issue.
+    days : int
+
+    Returns
+    -------
+    str
+        "release" or "none".
+    """
+    if claimed_at is None or has_open_pr:
+        return "none"
+    return "release" if now - claimed_at >= timedelta(days=days) else "none"
+
+
 def _closed_link(anchor):
     return f"See [why was my pull request closed?]({DOCS_URL}#{anchor})."
 
@@ -262,4 +289,24 @@ def inactive_draft_closed():
         "Closing this draft pull request as it has had no activity from its author "
         f"since the warning {TIMER_DAYS} days ago. You can reopen it when you resume "
         "work."
+    )
+
+
+def hidden_comment_reply(login):
+    """Reply to a user whose comment carrying the AI disclosure was hidden."""
+    return (
+        f"{HIDDEN_REPLY_MARKER.format(login=login)}\n"
+        f"@{login}, comments carrying the automated AI disclosure from our AGENTS.md "
+        "are hidden, and `@aeon-actions-bot` requests in them are ignored. Please "
+        "write comments and claim issues yourself. See "
+        f"[hidden comments]({DOCS_URL}#hidden-comments)."
+    )
+
+
+def claim_released_message(login):
+    """Comment when a contributor's claim on an issue is released."""
+    return (
+        f"@{login}, you have been unassigned from this issue as no pull request "
+        f"linked to it was opened within {TIMER_DAYS} days of claiming it. If you are "
+        "still working on it and need longer, ask a maintainer to assign you."
     )

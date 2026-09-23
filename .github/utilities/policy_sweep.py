@@ -1,8 +1,9 @@
 """Applies the timed parts of the contribution policy.
 
 Closes pull requests and issues which still carry the automated AI disclosure 7 days
-after the unreviewed AI label was added, and warns then closes inactive draft pull
-requests. The rules are in _policy.py.
+after the unreviewed AI label was added, warns then closes inactive draft pull
+requests, and releases issues claimed 7 days ago without a pull request. The rules
+are in _policy.py.
 
 Set DRY_RUN=true to print the actions without making changes. In a dry run,
 DRY_RUN_START can be set to an ISO date to act on items created before
@@ -19,6 +20,8 @@ from _policy import (
     INACTIVE_WARNING_MARKER,
     UNREVIEWED_AI_LABEL,
     WRITE_ACCESS_EXEMPT,
+    claim_release_action,
+    claim_released_message,
     has_ai_disclosure,
     inactive_draft_action,
     inactive_draft_closed,
@@ -107,6 +110,50 @@ def draft_activity(pr):
     return last_activity, warned_at
 
 
+def self_claimed_at(login, events, comments):
+    """Find when a user claimed an issue, or None if a maintainer assigned them."""
+    assigned = [
+        e
+        for e in events
+        if e.event == "assigned" and e.assignee and e.assignee.login == login
+    ]
+    if not assigned:
+        return None
+    assignment = max(assigned, key=lambda e: e.created_at)
+    # for assignments, the events API puts the assignee in actor and the user who
+    # made the assignment in assigner
+    actor = assignment.assigner.login if assignment.assigner else None
+    if actor == BOT_LOGIN:
+        # the bot assigns on request, so check who asked
+        requests = [
+            c
+            for c in comments
+            if c.created_at <= assignment.created_at
+            and "@aeon-actions-bot" in (c.body or "").lower()
+            and "assign" in (c.body or "").lower()
+        ]
+        if not requests:
+            return None
+        actor = max(requests, key=lambda c: c.created_at).user.login
+    return assignment.created_at if actor == login else None
+
+
+def has_open_pull_request(issue, login):
+    """Whether a user has an open pull request which references an issue."""
+    for event in issue.get_timeline():
+        data = event.raw_data
+        if data.get("event") != "cross-referenced":
+            continue
+        source = (data.get("source") or {}).get("issue") or {}
+        if (
+            source.get("pull_request")
+            and source.get("state") == "open"
+            and (source.get("user") or {}).get("login") == login
+        ):
+            return True
+    return False
+
+
 # pull requests and issues carrying the automated AI disclosure
 try:
     label = repo.get_label(UNREVIEWED_AI_LABEL)
@@ -152,3 +199,27 @@ for pr in repo.get_pulls(state="open"):
         if apply(pr, "close inactive draft"):
             pr.create_issue_comment(inactive_draft_closed())
             pr.edit(state="closed")
+
+# issues claimed without a pull request
+for issue in repo.get_issues(state="open", assignee="*"):
+    if issue.pull_request is not None:
+        continue
+    claimants = [
+        a.login
+        for a in issue.assignees
+        if not (WRITE_ACCESS_EXEMPT["claim_release"] and has_write_access(a.login))
+    ]
+    if not claimants:
+        continue
+    events = list(issue.get_events())
+    comments = list(issue.get_comments())
+    for login in claimants:
+        claimed_at = self_claimed_at(login, events, comments)
+        if claimed_at is None or claimed_at < start:
+            continue
+        action = claim_release_action(
+            now, claimed_at, has_open_pull_request(issue, login)
+        )
+        if action == "release" and apply(issue, f"release the claim of {login}"):
+            issue.remove_from_assignees(login)
+            issue.create_comment(claim_released_message(login))
