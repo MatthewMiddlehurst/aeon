@@ -19,6 +19,7 @@ from numba.typed import Dict
 from sklearn.utils import check_random_state
 
 from aeon.classification.base import BaseClassifier
+from aeon.utils.numba.general import AEON_NUMBA_STD_THRESHOLD
 from aeon.utils.validation import check_n_jobs
 
 # largest number of cases for which the LOOCV nearest neighbour search
@@ -1500,7 +1501,7 @@ def _binning_dft_all(
                 squared_deviation_sum += deviation * deviation
 
             std = math.sqrt(squared_deviation_sum / window_size)
-            if std == 0.0:
+            if std <= AEON_NUMBA_STD_THRESHOLD:
                 std = 1.0
             factor = inverse_sqrt_win_size / std
 

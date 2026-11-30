@@ -20,6 +20,7 @@ from sklearn.preprocessing import KBinsDiscretizer
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from aeon.transformations.collection import BaseCollectionTransformer
+from aeon.utils.numba.general import AEON_NUMBA_STD_THRESHOLD
 from aeon.utils.validation import check_n_jobs
 
 # The binning methods to use: equi-depth, equi-width, information gain or kmeans
@@ -722,7 +723,7 @@ class SFA(BaseCollectionTransformer):
                 dft[1::2] = dft[1::2] * -1  # lower bounding
 
             std = np.std(series)
-            if std == 0:
+            if std <= AEON_NUMBA_STD_THRESHOLD:
                 std = 1
             dft *= inverse_sqrt_win_size / std
 
