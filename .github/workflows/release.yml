@@ -87,12 +87,13 @@ jobs:
       - name: Set swap space
         if: runner.os == 'Linux'
         run: |
-          sudo swapoff /swapfile 2>/dev/null || true
+          sudo swapoff -a
           sudo rm -f /swapfile
-          sudo fallocate -l 12G /swapfile
+          sudo fallocate -l 2G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
+          sudo sysctl -w vm.swappiness=10
           free -h
           swapon --show
 
@@ -125,11 +126,11 @@ jobs:
           command: python -m pip install "${env:WHEELNAME}[all_extras,dev]"
       - if: runner.os != 'Windows'
         name: Unix install
-        uses: nick-fields/retry@v4
+        uses: ./.github/actions/cpu_all_extras
         with:
-          timeout_minutes: 30
-          max_attempts: 3
-          command: python -m pip install "${{ env.WHEELNAME }}[all_extras,dev]"
+          package: ${{ env.WHEELNAME }}
+          python_version: ${{ matrix.python-version }}
+          additional_extras: "dev"
 
       - name: Show dependencies
         run: python -m pip list

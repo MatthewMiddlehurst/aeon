@@ -28,11 +28,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install aeon, dependencies and mypy
-        uses: nick-fields/retry@v4
+        uses: ./.github/actions/cpu_all_extras
         with:
-          timeout_minutes: 30
-          max_attempts: 3
-          command: python -m pip install .[all_extras,unstable_extras,dev] mypy
+          additional_extras: "unstable_extras,dev"
+          additional_packages: "mypy"
 
       - name: Show dependencies
         run: python -m pip list

@@ -10,7 +10,19 @@ least once, but not necessarily on each operating system / python version combin
 
 __maintainer__ = ["MatthewMiddlehurst"]
 
+import gc
+import sys
+from inspect import signature
+
 import pytest
+
+_DL_NODEID_TERMS = (
+    "deep_learning",
+    "networks",
+    "rocketgpu",
+    "self_supervised",
+    "weightnorm",
+)
 
 
 def pytest_addoption(parser):
@@ -141,3 +153,54 @@ class _CheckSoftDependencySkips:
 
         reason = cls._get_skip_reason(report).lower()
         return any(term in reason for term in cls._SOFT_DEPENDENCY_TERMS)
+
+
+def _clear_deep_learning_session(nodeid: str = "") -> bool:
+    """Clear Keras/TensorFlow global state if used during a test."""
+    keras_mod = sys.modules.get("keras")
+    tf_mod = sys.modules.get("tensorflow")
+    if keras_mod is None and tf_mod is None:
+        return False
+
+    should_clear = False
+    global_state = sys.modules.get("keras.src.backend.common.global_state")
+    tracker = getattr(global_state, "GLOBAL_STATE_TRACKER", None)
+    if tracker is not None:
+        # Ignore 'nnx_enabled', which Keras sets on import before any layers exist.
+        should_clear = any(k != "nnx_enabled" for k in vars(tracker))
+    elif keras_mod is not None:
+        nodeid_lower = nodeid.lower()
+        should_clear = any(term in nodeid_lower for term in _DL_NODEID_TERMS)
+
+    if not should_clear and tf_mod is not None and "rocketgpu" in nodeid.lower():
+        should_clear = True
+
+    if not should_clear:
+        return False
+
+    clear_fn = None
+    if keras_mod is not None and hasattr(keras_mod, "backend"):
+        clear_fn = keras_mod.backend.clear_session
+    elif (
+        tf_mod is not None
+        and hasattr(tf_mod, "keras")
+        and hasattr(tf_mod.keras, "backend")
+    ):
+        clear_fn = tf_mod.keras.backend.clear_session
+
+    if clear_fn is not None:
+        if "free_memory" in signature(clear_fn).parameters:
+            clear_fn(free_memory=True)
+        else:
+            clear_fn()
+            gc.collect()
+    else:
+        gc.collect()
+
+    return True
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item):
+    """Release Keras/TensorFlow graph and kernel caches after deep learning tests."""
+    _clear_deep_learning_session(item.nodeid)
