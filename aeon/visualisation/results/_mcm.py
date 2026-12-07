@@ -104,7 +104,8 @@ def create_multi_comparison_matrix(
         ================================================================
     order_stats_increasing: bool, default = False
         If True, the order_stats will be ordered in increasing order, otherwise they are
-        ordered in decreasing order.
+        ordered in decreasing order. For "average-rank", where rank 1 is best, pass
+        True to put the best comparate first.
     precision: int, default = 4
         The number of floating numbers after decimal point.
     row_comparates: list of str, default = None
@@ -1020,7 +1021,9 @@ def _re_order_comparates(df_results, analysis):
         # rows are comparates, columns are datasets
         df_ranks = pd.DataFrame(data=np.asarray(df_results).T)
 
-        average_ranks = df_ranks.rank(ascending=False).mean(axis=1)
+        average_ranks = df_ranks.rank(
+            ascending=not analysis["higher_stat_better"]
+        ).mean(axis=1)
 
         stats = np.asarray(average_ranks)
 

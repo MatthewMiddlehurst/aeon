@@ -8,7 +8,10 @@ import pandas as pd
 import pytest
 
 from aeon.utils.validation._dependencies import _check_soft_dependencies
-from aeon.visualisation.results._mcm import create_multi_comparison_matrix
+from aeon.visualisation.results._mcm import (
+    _re_order_comparates,
+    create_multi_comparison_matrix,
+)
 
 
 @pytest.mark.skipif(
@@ -86,3 +89,23 @@ def test_mcm_order_stats(order_stats):
     )
     fig = create_multi_comparison_matrix(df, order_stats=order_stats)
     assert isinstance(fig, plt.Figure)
+
+
+@pytest.mark.parametrize("higher_stat_better", [True, False])
+def test_mcm_average_rank_order(higher_stat_better):
+    """Test average-rank puts the best comparate first for both metric directions."""
+    accuracy = pd.DataFrame(
+        [[0.9, 0.8, 0.7], [0.8, 0.9, 0.7], [0.6, 0.5, 0.5]],
+        columns=["A", "B", "C"],
+    )
+    df = accuracy if higher_stat_better else 1 - accuracy
+    analysis = {
+        "order-stats": "average-rank",
+        "order_stats_increasing": True,
+        "higher_stat_better": higher_stat_better,
+        "comparate-names": ["C", "B", "A"],
+        "n-comparates": 3,
+        "n-datasets": 3,
+    }
+    _re_order_comparates(df[["C", "B", "A"]], analysis)
+    assert analysis["ordered-comparate-names"] == ["A", "B", "C"]
