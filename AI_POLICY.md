@@ -44,6 +44,6 @@ carries the automated disclosure is handled as follows:
 - Requests to the `@aeon-actions-bot` assignment bot are refused.
 
 To keep a pull request or issue open, review it yourself and edit it where necessary,
-then replace the automated disclosure with your own. Removing the automated disclosure states that you have
-reviewed the content and take responsibility for it. Removing it without doing so
-breaks this policy.
+then replace the automated disclosure with your own. Removing the automated disclosure
+states that you have reviewed the content and take responsibility for it. Removing it
+without doing so breaks this policy.
