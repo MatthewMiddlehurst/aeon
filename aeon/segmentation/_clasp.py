@@ -9,7 +9,7 @@ from queue import PriorityQueue
 import numpy as np
 import pandas as pd
 
-from aeon.segmentation.base import BaseSegmenter
+from aeon.segmentation.base import BaseSegmenter, SegmenterScoresMixin
 from aeon.transformations.series import ClaSPTransformer
 from aeon.utils.validation import check_n_jobs
 
@@ -88,6 +88,16 @@ def _is_trivial_match(
     return False
 
 
+def _pad_profile(profile, n_timepoints):
+    """Extend a profile of subsequences to one value for each time point.
+
+    Repeats the last value, as ``ClaSPTransformer`` does for the exclusion zone at the
+    end of the profile. This never moves the maximum, whereas 0.5 would if the whole
+    profile is below it, and NaN always would.
+    """
+    return np.pad(profile, (0, n_timepoints - len(profile)), mode="edge")
+
+
 def _segmentation(
     X, clasp, n_change_points: int | None = None, exclusion_radius: float = 0.05
 ):
@@ -106,8 +116,8 @@ def _segmentation(
 
     Returns
     -------
-    Tuple (array-like, array-like, array-like):
-        (predicted_change_points, clasp_profiles, scores)
+    Tuple (array-like, array-like):
+        (predicted_change_points, clasp_profiles)
     """
     period_size = clasp.window_length
     queue = PriorityQueue()
@@ -117,13 +127,16 @@ def _segmentation(
     queue.put(
         (
             -np.max(profile),
-            [np.arange(X.shape[0]).tolist(), np.argmax(profile), profile],
+            [
+                np.arange(X.shape[0]).tolist(),
+                np.argmax(profile),
+                _pad_profile(profile, X.shape[0]),
+            ],
         )
     )
 
     profiles = []
     change_points = []
-    scores = []
 
     for idx in range(n_change_points):
         # should not happen ... safety first
@@ -131,10 +144,9 @@ def _segmentation(
             break
 
         # get profile with highest change point score
-        priority, (profile_range, change_point, full_profile) = queue.get()
+        _, (profile_range, change_point, full_profile) = queue.get()
 
         change_points.append(change_point)
-        scores.append(-priority)
         profiles.append(full_profile)
 
         if idx == n_change_points - 1:
@@ -169,15 +181,22 @@ def _segmentation(
                 ):
                     queue.put((-score, [ranges, global_change_point, full_profile]))
 
-    return np.array(change_points), np.array(profiles, dtype=object), np.array(scores)
+    return np.array(change_points), np.array(profiles)
 
 
-class ClaSPSegmenter(BaseSegmenter):
+class ClaSPSegmenter(SegmenterScoresMixin, BaseSegmenter):
     """ClaSP (Classification Score Profile) Segmentation.
 
     Using ClaSP [1]_, [2]_ for the CPD problem is straightforward: We first compute the
     profile and then choose its global maximum as the change point. The following CPDs
     are obtained using a bespoke recursive split segmentation algorithm.
+
+    ``predict_scores`` returns the profile of the whole series, where higher scores
+    indicate a more likely change point. It does not depend on ``n_cps``, and its
+    maximum is the first change point found. ``predict_profiles`` returns the profile of
+    every split. A profile has one value for each window of length ``period_length``, so
+    the last ``period_length - 1`` time points repeat the last value. If the series is
+    too short for ``period_length``, no change points are found and the scores are NaN.
 
     Parameters
     ----------
@@ -206,8 +225,8 @@ class ClaSPSegmenter(BaseSegmenter):
     >>> dominant_period_size = find_dominant_window_sizes(X)
     >>> clasp = ClaSPSegmenter(dominant_period_size, n_cps=1)
     >>> found_cps = clasp.fit_predict(X)
-    >>> profiles = clasp.profiles
-    >>> scores = clasp.scores
+    >>> scores = clasp.predict_scores(X)
+    >>> profiles = clasp.predict_profiles(X)
     """
 
     _tags = {"capability:multithreading": True, "fit_is_empty": True}
@@ -235,62 +254,80 @@ class ClaSPSegmenter(BaseSegmenter):
 
         Returns
         -------
-        list
-            List of change points found in X.
+        np.ndarray
+            Change points found in X, in the order they were found.
         """
-        X = X.squeeze()
-        if len(X) - self.period_length < 2 * self.exclusion_radius * len(X):
-            warnings.warn(
-                "Period-Length is larger than size of the time series", stacklevel=1
-            )
+        found_cps, _ = self._run_clasp(X.squeeze())
+        return found_cps
 
-            self.found_cps, self.profiles, self.scores = [], [], []
-        else:
-            self.found_cps, self.profiles, self.scores = self._run_clasp(X)
-            return self.found_cps
-
-    def predict_scores(self, X):
-        """Return scores in ClaSP's profile for each annotation.
+    def _predict_scores(self, X: np.ndarray) -> np.ndarray:
+        """Return the ClaSP of the whole series.
 
         Parameters
         ----------
-        np.ndarray
+        X : np.ndarray
             1D time series to be segmented.
 
         Returns
         -------
         np.ndarray
-            Scores for sequence X
+            1D array of length ``n_timepoints``.
         """
-        self.found_cps, self.profiles, self.scores = self._run_clasp(X)
-        return self.scores
+        X = X.squeeze()
+        if self._is_too_short(X):
+            return np.full(len(X), np.nan)
+        return _pad_profile(self._get_transformer().fit_transform(X), len(X))
 
-    def get_fitted_params(self):
-        """Get fitted parameters.
+    def predict_profiles(self, X, axis=1):
+        """Return the ClaSP of each split made to find the change points of X.
+
+        Parameters
+        ----------
+        X : One of ``VALID_SERIES_INPUT_TYPES``
+            Input time series.
+        axis : int or None, default = 1
+            Axis of the time points if X is 2D, see ``predict``.
 
         Returns
         -------
-        fitted_params : dict
+        np.ndarray
+            2D array of shape ``(n_found_cps, n_timepoints)``, with one profile for
+            each change point returned by ``predict`` and in the same order. The first
+            is the profile of the whole series, as returned by ``predict_scores``. The
+            others cover only the segment being split, and are 0.5 elsewhere.
         """
-        return {"profiles": self.profiles, "scores": self.scores}
+        if axis is None:
+            axis = self.axis
+        X = self._preprocess_series(X, axis, False)
+        _, profiles = self._run_clasp(X.squeeze())
+        return profiles
 
-    def _run_clasp(self, X):
-        n_jobs = check_n_jobs(self.n_jobs)
+    def _is_too_short(self, X):
+        """Check if X is too short for the period length, and warn if it is."""
+        too_short = len(X) - self.period_length < 2 * self.exclusion_radius * len(X)
+        if too_short:
+            warnings.warn(
+                "Period-Length is larger than size of the time series", stacklevel=1
+            )
+        return too_short
 
-        clasp_transformer = ClaSPTransformer(
+    def _get_transformer(self):
+        return ClaSPTransformer(
             window_length=self.period_length,
             exclusion_radius=self.exclusion_radius,
-            n_jobs=n_jobs,
-        ).fit(X)
+            n_jobs=check_n_jobs(self.n_jobs),
+        )
 
-        self.found_cps, self.profiles, self.scores = _segmentation(
+    def _run_clasp(self, X):
+        if self._is_too_short(X):
+            return np.empty(0, dtype=np.int64), np.empty((0, len(X)))
+
+        return _segmentation(
             X,
-            clasp_transformer,
+            self._get_transformer().fit(X),
             n_change_points=self.n_cps,
             exclusion_radius=self.exclusion_radius,
         )
-
-        return self.found_cps, self.profiles, self.scores
 
     def _get_interval_series(self, X, found_cps):
         """Get the segmentation results based on the found change points.

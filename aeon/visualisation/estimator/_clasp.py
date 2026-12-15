@@ -25,7 +25,7 @@ def plot_series_with_profiles(
     ts: array-like, shape=[n]
         the univariate time series of length n to be annotated.
         the time series is plotted as the first subplot.
-    profiles: array-like, shape=[n-m+1, n_cpts], dtype=float
+    profiles: array-like, shape=[n_cpts, n], dtype=float
         the n_cpts profiles computed by the method used
         the profiles are plotted as subsequent subplots to the time series.
     true_cps: array-like, dtype=int, default=None

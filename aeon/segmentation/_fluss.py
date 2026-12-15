@@ -6,15 +6,20 @@ __all__ = ["FLUSSSegmenter"]
 import numpy as np
 import pandas as pd
 
-from aeon.segmentation.base import BaseSegmenter
+from aeon.segmentation.base import BaseSegmenter, SegmenterScoresMixin
 
 
-class FLUSSSegmenter(BaseSegmenter):
+class FLUSSSegmenter(SegmenterScoresMixin, BaseSegmenter):
     """FLUSS (Fast Low-cost Unipotent Semantic Segmentation) Segmenter.
 
     FLOSS [1]_ FLUSS is a domain-agnostic online semantic segmentation method that
     operates on the assumption that a low number of arcs crossing a given index point
     indicates a high probability of a semantic change.
+
+    ``predict_scores`` returns the corrected arc curve, with values from 0 to 1 where
+    lower scores indicate a more likely change point. The curve has one value for each
+    window of length ``period_length``, so the last ``period_length - 1`` time points
+    are set to 1.
 
     Parameters
     ----------
@@ -39,8 +44,7 @@ class FLUSSSegmenter(BaseSegmenter):
     >>> X, true_period_size, cps = load_gun_point_segmentation()
     >>> fluss = FLUSSSegmenter(period_length=10, n_regimes=2)  # doctest: +SKIP
     >>> found_cps = fluss.fit_predict(X)  # doctest: +SKIP
-    >>> profiles = fluss.profiles  # doctest: +SKIP
-    >>> scores = fluss.scores  # doctest: +SKIP
+    >>> scores = fluss.predict_scores(X)  # doctest: +SKIP
     """
 
     _tags = {
@@ -74,48 +78,38 @@ class FLUSSSegmenter(BaseSegmenter):
                 "The number of regimes must be set to an integer greater than 1"
             )
 
-        X = X.squeeze()
-        self.found_cps, self.profiles, self.scores = self._run_fluss(X)
-        return self.found_cps
+        found_cps, _ = self._run_fluss(X.squeeze())
+        return found_cps
 
-    def predict_scores(self, X):
-        """Return scores in FLUSS's profile for each annotation.
+    def _predict_scores(self, X: np.ndarray) -> np.ndarray:
+        """Return the corrected arc curve of X.
 
         Parameters
         ----------
-        np.ndarray
+        X : np.ndarray
             1D time series to be segmented.
 
         Returns
         -------
         np.ndarray
-            Scores for sequence X
+            1D array of length ``n_timepoints``.
         """
-        self.found_cps, self.profiles, self.scores = self._run_fluss(X)
-        return self.scores
-
-    def get_fitted_params(self):
-        """Get fitted parameters.
-
-        Returns
-        -------
-        fitted_params : dict
-        """
-        return {"profile": self.profile}
+        X = X.squeeze()
+        _, profile = self._run_fluss(X)
+        # 1 is the maximum of the curve, so padding with it never moves the minimum
+        return np.pad(profile, (0, len(X) - len(profile)), constant_values=1.0)
 
     def _run_fluss(self, X):
         import stumpy
 
         mp = stumpy.stump(X, m=self.period_length)
-        self.profile, self.found_cps = stumpy.fluss(
+        profile, found_cps = stumpy.fluss(
             mp[:, 1],
             L=self.period_length,
             excl_factor=self.exclusion_factor,
             n_regimes=self.n_regimes,
         )
-        self.scores = self.profile[self.found_cps]
-
-        return self.found_cps, self.profile, self.scores
+        return found_cps, profile
 
     def _get_interval_series(self, X, found_cps):
         """Get the segmentation results based on the found change points.

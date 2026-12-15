@@ -3,6 +3,7 @@
 __maintainer__ = []
 __all__ = []
 
+import numpy as np
 import pytest
 
 from aeon.datasets import load_gun_point_segmentation
@@ -28,4 +29,7 @@ def test_fluss_sparse():
     scores = fluss.predict_scores(ts)
 
     assert len(found_cps) == 1 and found_cps[0] == 889
-    assert len(scores) == 1 and 0.53 > scores[0] > 0.52
+    # one score per time point, with the minimum at the change point
+    assert scores.shape == (len(ts),)
+    assert np.argmin(scores) == found_cps[0]
+    assert 0.53 > scores[found_cps[0]] > 0.52
