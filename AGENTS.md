@@ -81,6 +81,9 @@ it, after reviewing the content.
 - Write `numpydoc` docstrings with an `Examples` section, and add new public
   estimators and functions to the API reference in `docs/api_reference/`.
 - Do not edit the changelog. It is generated from pull request titles and labels.
+- Do not copy code from other projects unless its licence is compatible with
+  `aeon`'s BSD 3-Clause licence. Credit the source in the code and the pull request
+  description, and tell the user if you are unsure about a licence.
 - Do not commit files produced by your tools, such as plans, specs, notes or session
   logs, and do not leave code comments describing your changes.
 
