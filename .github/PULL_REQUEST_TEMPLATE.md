@@ -2,9 +2,9 @@
 Thanks for contributing a pull request! Please read our contributing guide first:
 https://www.aeon-toolkit.org/en/stable/contributing.html
 
-Pull requests must link an issue assigned to their author, or they may be closed.
-Fill in each section below rather than deleting this template. If in doubt, ask for
-help. We're here to help!
+Pull requests from contributors who are not core developers must reference an issue
+assigned to their author, or they may be closed. Fill in each section below rather
+than deleting this template. If in doubt, ask for help. We're here to help!
 
 We are a team of volunteers, so please be patient when waiting for a review. There may
 not be a quick turnaround during slow periods.
@@ -25,8 +25,8 @@ merged, or e.g. "Part of #1234" if it does not.
 #### What does this implement/fix? Explain your changes.
 
 <!--
-In your own words, explain what you changed and why. Point out anything reviewers
-should check carefully, and mention any new dependencies.
+Explain what you changed and why. Point out anything reviewers should check
+carefully, and mention any new dependencies.
 -->
 
 #### Any other comments?
