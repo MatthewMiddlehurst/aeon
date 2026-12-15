@@ -29,7 +29,15 @@ jobs:
           app-id: ${{ vars.PR_APP_ID }}
           private-key: ${{ secrets.PR_APP_KEY }}
 
+      - name: Hide comments carrying the AI disclosure
+        id: comment-policy
+        run: python .github/utilities/comment_policy.py
+        env:
+          CONTEXT_GITHUB: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
       - name: Assign issue
+        if: ${{ steps.comment-policy.outputs.hidden != 'true' }}
         run: python .github/utilities/issue_assign.py
         env:
           CONTEXT_GITHUB: ${{ toJson(github) }}

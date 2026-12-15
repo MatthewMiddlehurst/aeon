@@ -31,9 +31,3 @@ jobs:
         env:
           CONTEXT_GITHUB: ${{ toJson(github) }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-
-      - name: Process AI label
-        run: python .github/utilities/ai_pull_request.py
-        env:
-          CONTEXT_GITHUB: ${{ toJson(github) }}
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
