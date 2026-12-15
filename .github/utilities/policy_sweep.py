@@ -11,7 +11,7 @@ AUTOMATION_START.
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from _policy import (
     AUTHOR_ACTIVITY_EVENTS,
@@ -33,12 +33,12 @@ from github import Github, GithubException
 
 g = Github(os.getenv("GITHUB_TOKEN"))
 repo = g.get_repo(os.getenv("GITHUB_REPOSITORY"))
-now = datetime.now(timezone.utc)
+now = datetime.now(UTC)
 dry_run = os.getenv("DRY_RUN", "false").lower() == "true"
 start = AUTOMATION_START
 if dry_run and os.getenv("DRY_RUN_START"):
     start = datetime.fromisoformat(os.getenv("DRY_RUN_START"))
-    start = start.replace(tzinfo=timezone.utc)
+    start = start.replace(tzinfo=UTC)
 write_access = {}
 
 

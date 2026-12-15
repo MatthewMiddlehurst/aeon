@@ -6,12 +6,12 @@ https://www.aeon-toolkit.org/en/latest/contributing.html#why-was-my-pull-request
 """
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 # days between a warning and closing a pull request or issue
 TIMER_DAYS = 7
 # pull requests and issues created before this are never acted on
-AUTOMATION_START = datetime(2026, 10, 1, tzinfo=timezone.utc)
+AUTOMATION_START = datetime(2027, 1, 1, tzinfo=UTC)
 
 BOT_LOGIN = "aeon-actions-bot[bot]"
 UNREVIEWED_AI_LABEL = "unreviewed AI"

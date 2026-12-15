@@ -1,7 +1,7 @@
 """Tests for the contribution policy rules."""
 
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,7 +22,7 @@ from _policy import (  # noqa: E402
     unreviewed_ai_update,
 )
 
-NOW = datetime(2026, 11, 1, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 1, tzinfo=UTC)
 PR_DISCLOSURE = (
     "> This pull request includes code written with the assistance of AI.\n"
     "> The code has **not yet been reviewed** by a human."
