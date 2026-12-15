@@ -17,8 +17,9 @@ and complete the AI usage section.
 
 <!--
 Example: Fixes #1234. See also #3456.
-Use a keyword such as "Fixes" to link the issue assigned to you, so that it is
-closed automatically when this pull request is merged.
+Reference the issue assigned to you. Use a keyword such as "Fixes" if this pull
+request resolves it, so that it is closed automatically when this pull request is
+merged, or e.g. "Part of #1234" if it does not.
 -->
 
 #### What does this implement/fix? Explain your changes.

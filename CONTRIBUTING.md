@@ -15,7 +15,8 @@ closed, sometimes automatically.
   `needs discussion`.
 - **Claims are released after 7 days** if you have not opened a pull request for the
   issue. If the work will take longer, ask a maintainer to assign you.
-- **Every pull request must link an issue assigned to you**, e.g. `Fixes #1234`.
+- **Every pull request must reference an issue assigned to you**, e.g. `Fixes #1234`,
+  or `Part of #1234` if it does not resolve the whole issue.
 - **You can have up to three open pull requests** at a time, including drafts.
   Drafts with no activity from their author for 7 days get a warning comment and are
   closed 7 days later.

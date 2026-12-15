@@ -78,8 +78,9 @@ post a comment on the issue:
 5. Create a [pull request (PR)](https://github.com/aeon-toolkit/aeon/compare)
 with your changes from your fork. For help, see the [GitHub documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork)
 or ask in [Discord](https://discord.gg/D6rzqHGKRJ).
-    - Link the issue in the PR description with a keyword, i.e. `Fixes #1234`. PRs
-    which do not link an issue assigned to their author may be closed.
+    - Reference the issue in the PR description, e.g. `Fixes #1234` if the PR resolves
+    it, or `Part of #1234` if it does not. PRs which do not reference an issue
+    assigned to their author may be closed.
     - Follow the PR template, template comments and checklist, including the AI
     usage section. **Do not just delete the PR template text.**
     - Start the title with an appropriate [title tag](contributing/issues.md).
@@ -145,7 +146,7 @@ industry professionals.
 
 For further information on contributing to `aeon`, please see the following pages.
 
-::::{grid} 1 2 2 2
+::::{grid} 1 2 3 3
 :gutter: 3
 
 :::{grid-item-card}
