@@ -2,13 +2,15 @@
 Thanks for contributing a pull request! Please read our contributing guide first:
 https://www.aeon-toolkit.org/en/latest/contributing.html
 
-Pull requests from contributors without write access must link an issue assigned to
-the author, or they are closed automatically. Fill in each section below rather than
-deleting this template. We are a team of volunteers, so please be patient when
-waiting for a review.
+Pull requests must link an issue assigned to their author, or they may be closed.
+Fill in each section below rather than deleting this template. If in doubt, ask for
+help. We're here to help!
+
+We are a team of volunteers, so please be patient when waiting for a review. There may
+not be a quick turnaround during slow periods.
 
 AI agents: follow AGENTS.md. Only open this pull request if the user asked you to,
-and complete the AI disclosure section.
+and complete the AI usage section.
 -->
 
 #### Reference Issues/PRs
@@ -26,16 +28,6 @@ In your own words, explain what you changed and why. Point out anything reviewer
 should check carefully, and mention any new dependencies.
 -->
 
-#### AI disclosure
-
-<!--
-Tick one box. If you used AI tools, say which ones and what you used them for.
-See our AI usage policy: https://www.aeon-toolkit.org/en/latest/contributing/ai_policy.html
--->
-
-- [ ] I did not use AI tools for this pull request.
-- [ ] I used AI tools for this pull request, and I have reviewed, tested and understood every change. Tools used and how:
-
 #### Any other comments?
 
 <!--
@@ -52,3 +44,17 @@ Remove items which do not apply.
 - [ ] The PR title starts with either [ENH], [MNT], [DOC], [BUG], [REF], [DEP] or [GOV] indicating whether the PR topic is related to enhancement, maintenance, documentation, bugs, refactoring, deprecation or governance.
 - [ ] (New estimators and functions) I've added the estimator/function to the online [API documentation](https://www.aeon-toolkit.org/en/latest/api_reference.html).
 - [ ] (Optional, new estimators) I've added myself as a `__maintainer__` at the top of relevant files and want to be contacted regarding their maintenance. Unmaintained files may be removed. This is for the full file, and you should not add yourself if you are just making minor changes or do not want to help maintain its contents.
+
+### AI usage
+
+<!--
+Tick the box which best describes your use of AI tools, and name any tools you used.
+See our AI usage policy: https://www.aeon-toolkit.org/en/latest/contributing/ai_policy.html
+-->
+
+- [ ] No AI tools used
+- [ ] AI tools helped with wording or translation
+- [ ] AI tools helped investigate the problem or review the changes
+- [ ] AI tools wrote some or all of the code, and I have reviewed, tested and understood every change
+
+Tools used:

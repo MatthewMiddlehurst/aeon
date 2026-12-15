@@ -19,8 +19,9 @@ will be required. While we want to encourage new contributors, a base level
 of knowledge is required to make a meaningful contribution to certain issues.
 AI tools are not a replacement for this knowledge.
 
-AI tools are welcome, but you are responsible for everything you submit. Read our
-[AI usage policy](contributing/ai_policy.md) before using them to contribute.
+AI assistance is allowed, but you are responsible for everything you submit, and low
+quality AI generated submissions may still be closed without review. Read our
+[AI usage policy](contributing/ai_policy.md) before using AI tools to contribute.
 
 When implementing new algorithms, developers may require some benchmarking
 against alternative implementations or published results. This is likely to
@@ -39,7 +40,8 @@ acceptable. Using others code without credit will likely result in your PR being
 
 Making contributions to open-source projects takes a bit of proactivity and can be
 daunting at first, but members of the community are here to help and answer questions.
-If you get stuck, please don’t hesitate to talk with us or raise an issue.
+If you get stuck, please don’t hesitate to talk with us on
+[Discord](https://discord.gg/D6rzqHGKRJ) or raise an issue.
 
 Recommended steps for first time contributors, or to get started with regular
 contributions:
@@ -51,7 +53,7 @@ for creating a fork of `aeon`.
 3. Pick an `enhancement`, `documentation` or `maintenance` issue from the [issue list](https://github.com/aeon-toolkit/aeon/issues)
 to complete i.e. improving an algorithm, docstring or test. The [good first issue](https://github.com/aeon-toolkit/aeon/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 list may be a good place to start. Issues labelled `needs discussion` are not open for
-contributions until a maintainer removes the label.
+public contributions until a maintainer removes the label.
 4. Claim the issue you want to work on, so that others know you are working on it.
 **First ensure that the issue is not already being worked on. Check its assignees,
 look for linked PRs and search the issue number in the pull requests list.** Then
@@ -79,7 +81,7 @@ or ask in [Discord](https://discord.gg/D6rzqHGKRJ).
     - Link the issue in the PR description with a keyword, i.e. `Fixes #1234`. PRs
     which do not link an issue assigned to their author may be closed.
     - Follow the PR template, template comments and checklist, including the AI
-    disclosure section. **Do not just delete the PR template text.**
+    usage section. **Do not just delete the PR template text.**
     - Start the title with an appropriate [title tag](contributing/issues.md).
     - You can have up to three open PRs at a time, including drafts.
 6. A Core Developer will review your PR and may provide feedback, which you can then
