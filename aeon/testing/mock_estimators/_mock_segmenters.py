@@ -73,4 +73,4 @@ class MockSegmenterWithScores(SegmenterScoresMixin, MockSegmenter):
 
     def _predict_scores(self, X):
         """Return the mean over channels at each time point."""
-        return np.atleast_2d(X).mean(axis=0).astype(float)
+        return np.atleast_2d(X).mean(axis=1 - self.axis).astype(float)

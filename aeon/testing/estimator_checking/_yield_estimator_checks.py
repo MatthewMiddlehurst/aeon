@@ -24,7 +24,7 @@ from aeon.clustering.deep_learning.base import BaseDeepClusterer
 from aeon.forecasting import BaseForecaster
 from aeon.regression import BaseRegressor
 from aeon.regression.deep_learning.base import BaseDeepRegressor
-from aeon.segmentation import BaseSegmenter, SegmenterScoresMixin
+from aeon.segmentation import BaseSegmenter
 from aeon.testing.estimator_checking._yield_anomaly_detection_checks import (
     _yield_anomaly_detection_checks,
 )
@@ -70,6 +70,7 @@ from aeon.testing.utils.deep_equals import deep_equals
 from aeon.testing.utils.estimator_checks import (
     _changed_state,
     _get_tag,
+    _method_is_callable,
     _run_estimator_method,
     _snapshot_state,
 )
@@ -515,34 +516,6 @@ def check_dl_constructor_initializes_deeply(estimator):
         # skip them for the underlying network
         if vars(estimator._network).get(key) is not None:
             assert vars(estimator._network)[key] == value
-
-
-def _method_is_callable(estimator, method):
-    """Check whether a method can be validly called on an estimator.
-
-    Clusterers with the ``capability:predict`` tag set to False do not support
-    out-of-sample prediction, so ``predict`` and ``predict_proba`` deliberately
-    raise and are excluded from generic method loops.
-
-    Segmenters that define ``predict_scores`` without ``SegmenterScoresMixin``
-    (ClaSPSegmenter and FLUSSSegmenter) are excluded for ``predict_scores`` until
-    they are migrated (#3852, #3853), after which this condition can be removed.
-    """
-    if not (hasattr(estimator, method) and callable(getattr(estimator, method))):
-        return False
-    if (
-        isinstance(estimator, BaseClusterer)
-        and method in ("predict", "predict_proba")
-        and not estimator.get_tag("capability:predict")
-    ):
-        return False
-    if (
-        isinstance(estimator, BaseSegmenter)
-        and method == "predict_scores"
-        and not isinstance(estimator, SegmenterScoresMixin)
-    ):
-        return False
-    return True
 
 
 def check_non_state_changing_method(estimator, datatype):
