@@ -28,7 +28,7 @@ body:
     label: AI usage
     description: >
       Issues must be written or reviewed by a person. See our
-      [AI usage policy](https://www.aeon-toolkit.org/en/latest/contributing/ai_policy.html).
+      [AI usage policy](https://www.aeon-toolkit.org/en/stable/contributing/ai_policy.html).
     options:
       - No AI tools used
       - AI tools helped with wording or translation

@@ -1,6 +1,6 @@
 <!--
 Thanks for contributing a pull request! Please read our contributing guide first:
-https://www.aeon-toolkit.org/en/latest/contributing.html
+https://www.aeon-toolkit.org/en/stable/contributing.html
 
 Pull requests must link an issue assigned to their author, or they may be closed.
 Fill in each section below rather than deleting this template. If in doubt, ask for
@@ -43,14 +43,14 @@ Feel free to remove items which do not apply.
 -->
 
 - [ ] The PR title starts with either [ENH], [MNT], [DOC], [BUG], [REF], [DEP] or [GOV] indicating whether the PR topic is related to enhancement, maintenance, documentation, bugs, refactoring, deprecation or governance.
-- [ ] (New estimators and functions) I've added the estimator/function to the online [API documentation](https://www.aeon-toolkit.org/en/latest/api_reference.html).
+- [ ] (New estimators and functions) I've added the estimator/function to the online [API documentation](https://www.aeon-toolkit.org/en/stable/api_reference.html).
 - [ ] (Optional, new estimators) I've added myself as a `__maintainer__` at the top of relevant files and want to be contacted regarding their maintenance. Unmaintained files may be removed. This is for the full file, and you should not add yourself if you are just making minor changes or do not want to help maintain its contents.
 
 ##### AI usage
 
 <!--
 Tick the box which best describes your use of AI tools.
-See our AI usage policy: https://www.aeon-toolkit.org/en/latest/contributing/ai_policy.html
+See our AI usage policy: https://www.aeon-toolkit.org/en/stable/contributing/ai_policy.html
 -->
 
 - [ ] No AI tools used
