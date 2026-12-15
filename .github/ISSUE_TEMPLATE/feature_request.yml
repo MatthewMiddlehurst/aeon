@@ -44,6 +44,6 @@ body:
       - No AI tools used
       - AI tools helped with wording or translation
       - AI tools helped develop the idea or investigate the problem
-      - AI tools drafted this issue, and I reviewed and edited it
+      - AI tools drafted some or all of this issue
   validations:
     required: true

@@ -91,8 +91,9 @@ be patient, as Core Developers are volunteers and may be busy with other tasks o
 outside the package. It could take a while to get a review during
 slow periods, so please do not rush to @ developers or repeatedly ask for a review.
 Consider opening the PR as a draft until it is ready for review and passing tests.
-Draft PRs are not reviewed. Drafts with no activity from their author for 7 days get
-a warning comment and are closed 7 days later.
+Draft PRs are generally not reviewed unless you ask for a review. Drafts with no
+activity from their author for 7 days get a warning comment and are closed 7 days
+later.
 7. Respond to reviews if applicable. If you disagree with a change, discuss with the reviewer.
 Push code as required. Please avoid force-pushing code unless necessary, as this can make
 reviewing more difficult and interacts poorly with some CI elements.

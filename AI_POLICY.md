@@ -13,8 +13,7 @@ however it was produced.
 submitting it.
 - Familiarise yourself with the surrounding codebase and our contributor guidelines
 before using AI tools to contribute.
-- Disclose AI usage in the pull request template or issue form, stating which tools
-you used and what for.
+- Disclose AI usage in the pull request template or issue form.
 - AI agents must not act on the repository on their own initiative. An agent may
 open an issue or pull request or post a comment only when you have asked it to, and
 you decide what it is about and remain responsible for it. Claim issues and reply to
