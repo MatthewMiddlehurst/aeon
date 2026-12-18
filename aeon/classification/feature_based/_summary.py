@@ -88,7 +88,9 @@ class SummaryClassifier(BaseClassifier):
     """
 
     _tags = {
+        "X_inner_type": ["np-list", "numpy3D"],
         "capability:multivariate": True,
+        "capability:unequal_length": True,
         "capability:multithreading": True,
         "algorithm_type": "feature",
     }
@@ -117,6 +119,8 @@ class SummaryClassifier(BaseClassifier):
         Parameters
         ----------
         X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints]
+            or list of np.ndarray of shape [n_cases], where each array is a
+            2D np.ndarray of shape = [n_channels, n_timepoints_i]
             The training data.
         y : array-like, shape = [n_cases]
             The class labels.
@@ -165,6 +169,8 @@ class SummaryClassifier(BaseClassifier):
         Parameters
         ----------
         X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints]
+            or list of np.ndarray of shape [n_cases], where each array is a
+            2D np.ndarray of shape = [n_channels, n_timepoints_i]
             The data to make predictions for.
 
         Returns
@@ -180,6 +186,8 @@ class SummaryClassifier(BaseClassifier):
         Parameters
         ----------
         X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints]
+            or list of np.ndarray of shape [n_cases], where each array is a
+            2D np.ndarray of shape = [n_channels, n_timepoints_i]
             The data to make predict probabilities for.
 
         Returns
@@ -191,9 +199,9 @@ class SummaryClassifier(BaseClassifier):
         if callable(m):
             return self.estimator_.predict_proba(self.transformer_.transform(X))
         else:
-            dists = np.zeros((X.shape[0], self.n_classes_))
+            dists = np.zeros((len(X), self.n_classes_))
             preds = self.estimator_.predict(self.transformer_.transform(X))
-            for i in range(0, X.shape[0]):
+            for i in range(0, len(X)):
                 dists[i, self._class_dictionary[preds[i]]] = 1
             return dists
 

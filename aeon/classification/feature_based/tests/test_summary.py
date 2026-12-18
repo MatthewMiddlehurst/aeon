@@ -6,7 +6,10 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import RidgeClassifier
 
 from aeon.classification.feature_based import SummaryClassifier
-from aeon.testing.data_generation import make_example_3d_numpy
+from aeon.testing.data_generation import (
+    make_example_3d_numpy,
+    make_example_3d_numpy_list,
+)
 
 
 def test_summary_classifier():
@@ -19,6 +22,16 @@ def test_summary_classifier():
     cls = SummaryClassifier(estimator=RidgeClassifier())
     cls.fit(X, y)
     p = cls.predict_proba(X)
+    assert np.all(np.isin(p, [0, 1]))
+
+
+def test_summary_classifier_unequal_length():
+    """Test predict_proba on unequal length data without estimator probabilities."""
+    X, y = make_example_3d_numpy_list(random_state=0)
+    cls = SummaryClassifier(estimator=RidgeClassifier())
+    cls.fit(X, y)
+    p = cls.predict_proba(X)
+    assert p.shape == (len(X), cls.n_classes_)
     assert np.all(np.isin(p, [0, 1]))
 
 
