@@ -11,7 +11,10 @@ from aeon.classification.convolution_based._arsenal import (
     _get_oob_indices,
     _normalise_oob_probabilities,
 )
-from aeon.testing.data_generation import make_example_3d_numpy
+from aeon.testing.data_generation import (
+    make_example_3d_numpy,
+    make_example_3d_numpy_list,
+)
 from aeon.transformations.collection import Normalizer
 from aeon.transformations.collection.convolution_based import (
     MiniRocket,
@@ -438,3 +441,39 @@ def test_arsenal_one_training_case_per_class():
 
     train_probas = arsenal.fit_predict_proba(X, y)
     np.testing.assert_allclose(train_probas.sum(axis=1), 1.0)
+
+
+def test_arsenal_unequal_length_dilation_uses_random_series():
+    """Members are not all limited to the dilations the first series allows."""
+    rng = np.random.RandomState(0)
+    X = [rng.normal(size=(1, n)) for n in (20, 60, 100, 200) * 5]
+    y = np.arange(20) % 2
+    arsenal = Arsenal(n_kernels=50, n_estimators=5, random_state=0).fit(X, y)
+
+    assert arsenal.n_timepoints_ == 200
+    max_dilations = [p[0].kernels[3].max() for p in arsenal.estimators_]
+    # the shortest kernel has length 7, so spans 6 dilations
+    assert max(max_dilations) > (X[0].shape[1] - 1) / 6
+    assert len(set(max_dilations)) > 1
+
+
+def test_arsenal_equal_length_fit_unequal_length_predict():
+    """An equal length fit can predict shorter and longer series."""
+    X, y = make_example_3d_numpy(n_cases=20, n_timepoints=40, random_state=0)
+    X_test, _ = make_example_3d_numpy_list(
+        n_cases=10, min_n_timepoints=10, max_n_timepoints=80, random_state=1
+    )
+    arsenal = Arsenal(n_kernels=50, n_estimators=3, random_state=0).fit(X, y)
+
+    expected = np.concatenate([arsenal.predict_proba(x[np.newaxis]) for x in X_test])
+    np.testing.assert_array_equal(arsenal.predict_proba(X_test), expected)
+
+
+@pytest.mark.parametrize("rocket_transform", ["minirocket", "multirocket"])
+def test_arsenal_unequal_length_needs_rocket(rocket_transform):
+    """MiniRocket and MultiRocket ensembles reject unequal length series."""
+    X, y = make_example_3d_numpy_list(
+        n_cases=10, min_n_timepoints=20, max_n_timepoints=30, random_state=0
+    )
+    with pytest.raises(ValueError, match="unequal length"):
+        Arsenal(rocket_transform=rocket_transform).fit(X, y)
