@@ -242,6 +242,20 @@ class BaseIntervalForest(ABC):
     # be able to skip transforming features in predict
     transformer_feature_skip = ["transform_features_", "_transform_features"]
 
+    def _supports_unequal_length(self):
+        transformers = self.series_transformers
+        if not isinstance(transformers, (list, tuple)):
+            transformers = [transformers]
+
+        return self.interval_selection_method == "random" and all(
+            t is None
+            or (
+                isinstance(t, BaseTransformer)
+                and t.get_tag("capability:unequal_length", raise_error=False)
+            )
+            for t in transformers
+        )
+
     def _fit(self, X, y):
         if getattr(self, "__unit_test_flag", False):
             self._transformed_data = self._fit_forest(X, y, save_transformed_data=True)

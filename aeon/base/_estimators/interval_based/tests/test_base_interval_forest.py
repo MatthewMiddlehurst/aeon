@@ -18,7 +18,10 @@ from aeon.testing.data_generation import (
     make_example_3d_numpy,
     make_example_3d_numpy_list,
 )
-from aeon.transformations.collection import AutocorrelationFunctionTransformer
+from aeon.transformations.collection import (
+    AutocorrelationFunctionTransformer,
+    PeriodogramTransformer,
+)
 from aeon.transformations.collection.feature_based import Catch22, SevenNumberSummary
 from aeon.utils.numba.stats import row_mean, row_numba_min, row_std
 
@@ -27,9 +30,12 @@ from aeon.utils.numba.stats import row_mean, row_numba_min, row_std
     "base_estimator",
     [DecisionTreeClassifier(), ContinuousIntervalTree()],
 )
-def test_interval_forest_feature_skipping(base_estimator):
+@pytest.mark.parametrize(
+    "data_func", [make_example_3d_numpy, make_example_3d_numpy_list]
+)
+def test_interval_forest_feature_skipping(base_estimator, data_func):
     """Test BaseIntervalForest feature skipping with different base estimators."""
-    X, y = make_example_3d_numpy(random_state=0)
+    X, y = data_func(random_state=0)
 
     est = IntervalForestClassifier(
         base_estimator=base_estimator,
@@ -756,3 +762,19 @@ def test_unequal_length_default_estimator(cls, default_estimator, unequal_estima
     est.fit(X_unequal, y_unequal)
     assert all(isinstance(tree, default_estimator) for tree in est.estimators_)
     assert est._replace_nan == 0
+
+
+@pytest.mark.parametrize("cls", [IntervalForestClassifier, IntervalForestRegressor])
+def test_interval_forest_unequal_length_tag(cls):
+    """Test unequal length support depends on the parameters used."""
+    tag = "capability:unequal_length"
+    periodogram = PeriodogramTransformer()
+
+    assert cls().get_tag(tag)
+    assert cls(series_transformers=periodogram).get_tag(tag)
+    assert cls(series_transformers=[None, periodogram]).get_tag(tag)
+
+    assert not cls(interval_selection_method="supervised").get_tag(tag)
+    for unsupported in [AutocorrelationFunctionTransformer(), FunctionTransformer()]:
+        assert not cls(series_transformers=unsupported).get_tag(tag)
+        assert not cls(series_transformers=[None, unsupported]).get_tag(tag)
