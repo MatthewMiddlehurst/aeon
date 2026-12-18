@@ -44,7 +44,9 @@ class RandomIntervalRegressor(BaseRegressor):
         number of values in the dilated interval is less than the min_interval_length,
         the amount of dilation applied is reduced.
     estimator : sklearn regressor, optional, default=None
-        An sklearn estimator to be built using the transformed data.
+        An sklearn estimator to be built using the transformed data. Must support NaN
+        values if any series are unequal length, as intervals which cannot be extracted
+        from shorter series have NaN features.
         Defaults to sklearn RandomForestRegressor(n_estimators=200)
     random_state : None, int or instance of RandomState, default=None
         Seed or RandomState object used for random number generation.
@@ -66,7 +68,7 @@ class RandomIntervalRegressor(BaseRegressor):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, or of the longest series if unequal length.
     estimator_ : sklearn regressor
         The fitted sklearn regressor used to predict from the internal-transformed data.
 
@@ -97,6 +99,8 @@ class RandomIntervalRegressor(BaseRegressor):
     _tags = {
         "capability:multivariate": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "interval",
     }
 
@@ -131,6 +135,9 @@ class RandomIntervalRegressor(BaseRegressor):
         ----------
         X : 3D np.ndarray (any number of channels, equal length series)
                 of shape (n_cases, n_channels, n_timepoints)
+            or list of numpy arrays (any number of channels, unequal length series)
+                of shape [n_cases], 2D np.array (n_channels, n_timepoints_i), where
+                n_timepoints_i is length of series i
         y : 1D np.array, of shape [n_cases] - target labels for fitting
             indices correspond to instance indices in X
 
@@ -139,7 +146,9 @@ class RandomIntervalRegressor(BaseRegressor):
         self :
             Reference to self.
         """
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = max(x.shape[1] for x in X)
         self._n_jobs = check_n_jobs(self.n_jobs)
 
         self._transformer = RandomIntervals(
@@ -178,6 +187,9 @@ class RandomIntervalRegressor(BaseRegressor):
         ----------
         X : 3D np.ndarray (any number of channels, equal length series)
                 of shape (n_cases, n_channels, n_timepoints)
+            or list of numpy arrays (any number of channels, unequal length series)
+                of shape [n_cases], 2D np.array (n_channels, n_timepoints_i), where
+                n_timepoints_i is length of series i
 
         Returns
         -------
