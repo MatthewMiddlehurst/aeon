@@ -35,7 +35,15 @@ jobs:
           app-id: ${{ vars.PR_APP_ID }}
           private-key: ${{ secrets.PR_APP_KEY }}
 
+      - name: Check contribution policy
+        id: policy
+        run: python .github/utilities/pr_policy.py
+        env:
+          CONTEXT_GITHUB: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
       - name: Label pull request
+        if: ${{ steps.policy.outputs.closed != 'true' }}
         id: label-pr
         run: python .github/utilities/pr_labeler.py
         env:
@@ -43,6 +51,7 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
 
       - name: Write pull request comment
+        if: ${{ steps.policy.outputs.closed != 'true' }}
         run: python .github/utilities/pr_open_commenter.py
         env:
           CONTEXT_GITHUB: ${{ toJson(github) }}
