@@ -40,13 +40,18 @@ def check_segmenter_base_functionality(estimator_class):
     multi = estimator_class.get_class_tag(tag_name="capability:multivariate")
     uni = estimator_class.get_class_tag(tag_name="capability:univariate")
     assert multi or uni
-    # Test that segmenters with predict_scores implement the private method and do
-    # not override the final public one. Gated on the mixin until ClaSPSegmenter and
-    # FLUSSSegmenter are migrated (#3852, #3853), after which the predict_scores
-    # override assertion becomes unconditional.
+    # Test that _predict_scores is implemented if and only if the mixin is used
+    assert issubclass(estimator_class, SegmenterScoresMixin) == (
+        "_predict_scores" in estimator_class.__dict__
+    ), (
+        "Segmenters must inherit from SegmenterScoresMixin if and only if "
+        "they implement _predict_scores."
+    )
+    # Test the final predict_scores is not overridden. Gated on the mixin until
+    # ClaSPSegmenter and FLUSSSegmenter are migrated (#3852, #3853), after which this
+    # becomes unconditional.
     if issubclass(estimator_class, SegmenterScoresMixin):
         assert "predict_scores" not in estimator_class.__dict__
-        assert "_predict_scores" in estimator_class.__dict__
 
 
 def check_segmenter_instance(estimator):

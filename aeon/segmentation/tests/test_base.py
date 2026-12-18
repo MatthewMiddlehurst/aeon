@@ -119,6 +119,34 @@ def test_predict_scores_axis():
     )
 
 
+def test_predict_scores_axis_none():
+    """Test predict_scores uses self.axis if axis is None."""
+    seg = MockSegmenterWithScores().fit(X_MULTIVARIATE)
+    expected = seg.predict_scores(X_MULTIVARIATE, axis=1)
+    np.testing.assert_array_equal(
+        seg.predict_scores(X_MULTIVARIATE, axis=None), expected
+    )
+
+    seg.axis = 0
+    np.testing.assert_array_equal(
+        seg.predict_scores(X_MULTIVARIATE.T, axis=0), expected
+    )
+    np.testing.assert_array_equal(
+        seg.predict_scores(X_MULTIVARIATE.T, axis=None), expected
+    )
+
+
+def test_predict_scores_fit_is_empty():
+    """Test predict_scores runs without calling fit if fit is empty."""
+    seg = MockSegmenterWithScores()
+    seg.set_tags(**{"fit_is_empty": True})
+    scores = seg.predict_scores(X_UNIVARIATE)
+    assert not seg.is_fitted
+    assert isinstance(scores, np.ndarray)
+    assert scores.shape == (N_TIMEPOINTS,)
+    assert np.issubdtype(scores.dtype, np.floating)
+
+
 def test_predict_scores_not_fitted():
     """Test predict_scores raises NotFittedError before fit if fit is not empty."""
     seg = MockSegmenterWithScores()

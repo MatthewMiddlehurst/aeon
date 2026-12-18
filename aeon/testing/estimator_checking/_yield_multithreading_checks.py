@@ -7,7 +7,11 @@ from aeon.testing.testing_config import (
     NON_STATE_CHANGING_METHODS_ARRAYLIKE,
 )
 from aeon.testing.utils.deep_equals import deep_equals
-from aeon.testing.utils.estimator_checks import _get_tag, _run_estimator_method
+from aeon.testing.utils.estimator_checks import (
+    _get_tag,
+    _method_is_callable,
+    _run_estimator_method,
+)
 from aeon.utils.validation import check_n_jobs
 
 
@@ -103,7 +107,7 @@ def check_estimator_multithreading(estimator, datatype):
 
     results = []
     for method in NON_STATE_CHANGING_METHODS_ARRAYLIKE:
-        if hasattr(st_estimator, method) and callable(getattr(st_estimator, method)):
+        if _method_is_callable(st_estimator, method):
             output = _run_estimator_method(st_estimator, method, datatype, "test")
             results.append(output)
 
@@ -128,7 +132,7 @@ def check_estimator_multithreading(estimator, datatype):
     # compare results from single and multithreaded estimators
     i = 0
     for method in NON_STATE_CHANGING_METHODS_ARRAYLIKE:
-        if hasattr(mt_estimator, method) and callable(getattr(mt_estimator, method)):
+        if _method_is_callable(mt_estimator, method):
             output = _run_estimator_method(mt_estimator, method, datatype, "test")
 
             if not tags["non_deterministic"]:

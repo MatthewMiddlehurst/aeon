@@ -8,6 +8,8 @@ import joblib
 import numpy as np
 from sklearn.neighbors import BallTree, KDTree
 
+from aeon.clustering import BaseClusterer
+from aeon.segmentation import BaseSegmenter, SegmenterScoresMixin
 from aeon.similarity_search import BaseSimilaritySearch
 from aeon.similarity_search.subsequence._base import BaseSubsequenceSearch
 from aeon.testing.testing_data import FULL_TEST_DATA_DICT
@@ -65,6 +67,34 @@ def _run_estimator_method(estimator, method_name, datatype, split):
             f'be added to the "python_dependencies" tag, and python version bounds '
             f'should be added to the "python_version" tag.'
         ) from e
+
+
+def _method_is_callable(estimator, method):
+    """Check whether a method can be validly called on an estimator.
+
+    Clusterers with the ``capability:predict`` tag set to False do not support
+    out-of-sample prediction, so ``predict`` and ``predict_proba`` deliberately
+    raise and are excluded from generic method loops.
+
+    Segmenters that define ``predict_scores`` without ``SegmenterScoresMixin``
+    (ClaSPSegmenter and FLUSSSegmenter) are excluded for ``predict_scores`` until
+    they are migrated (#3852, #3853), after which this condition can be removed.
+    """
+    if not (hasattr(estimator, method) and callable(getattr(estimator, method))):
+        return False
+    if (
+        isinstance(estimator, BaseClusterer)
+        and method in ("predict", "predict_proba")
+        and not estimator.get_tag("capability:predict")
+    ):
+        return False
+    if (
+        isinstance(estimator, BaseSegmenter)
+        and method == "predict_scores"
+        and not isinstance(estimator, SegmenterScoresMixin)
+    ):
+        return False
+    return True
 
 
 def _get_tag(estimator, tag_name, default=None, raise_error=False):
