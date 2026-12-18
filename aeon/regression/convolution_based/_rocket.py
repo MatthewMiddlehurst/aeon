@@ -68,7 +68,9 @@ class RocketRegressor(BaseRegressor):
     _tags = {
         "capability:multivariate": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
         "algorithm_type": "convolution",
+        "X_inner_type": ["np-list", "numpy3D"],
     }
 
     def __init__(
@@ -90,8 +92,8 @@ class RocketRegressor(BaseRegressor):
 
         Parameters
         ----------
-        X : 3D np.ndarray
-            The training data of shape = (n_cases, n_channels, n_timepoints).
+        X : 3D np.ndarray or list
+            Collection of time series.
         y : 3D np.ndarray
             The target variable values, shape = (n_cases,).
 
@@ -136,8 +138,8 @@ class RocketRegressor(BaseRegressor):
 
         Parameters
         ----------
-        X : 3D np.ndarray of shape = (n_cases, n_channels, n_timepoints)
-            The data to make predictions for.
+        X : 3D np.ndarray or list
+            Collection of time series.
 
         Returns
         -------

@@ -5,6 +5,7 @@ import pytest
 from sklearn.utils import check_random_state
 
 from aeon.datasets import load_basic_motions, load_unit_test
+from aeon.testing.data_generation import make_example_3d_numpy_list
 from aeon.transformations.collection.convolution_based import (
     MiniRocket,
     MultiRocket,
@@ -254,3 +255,44 @@ def test_transform_kernels_matches_transform():
     Xt = transformer.fit_transform(X)
 
     np.testing.assert_array_equal(transformer._transform_kernels(X), Xt)
+
+
+@pytest.mark.parametrize("n_channels", [1, 3])
+def test_rocket_unequal_length_matches_single_series(n_channels):
+    """A series has the same features alone as in an unequal length collection."""
+    X_train = np.random.RandomState(0).normal(size=(5, n_channels, 40))
+    X, _ = make_example_3d_numpy_list(
+        n_cases=8,
+        n_channels=n_channels,
+        min_n_timepoints=10,
+        max_n_timepoints=80,
+        random_state=0,
+    )
+    rocket = Rocket(n_kernels=100, random_state=0).fit(X_train)
+
+    expected = np.concatenate([rocket.transform(x[np.newaxis]) for x in X])
+    np.testing.assert_array_equal(rocket.transform(X), expected)
+
+
+def test_rocket_dilation_uses_first_series_length():
+    """Kernels depend on the length of the first training series only."""
+    X = [np.random.RandomState(i).normal(size=(1, n)) for i, n in enumerate((30, 90))]
+
+    unequal = Rocket(n_kernels=100, random_state=0).fit(X)
+    equal = Rocket(n_kernels=100, random_state=0).fit(X[:1])
+
+    for actual, expected in zip(unequal.kernels, equal.kernels):
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("n_channels", [1, 3])
+def test_rocket_series_shorter_than_kernels(n_channels):
+    """Unpadded kernels too long for a series give -1 for both features."""
+    X = np.random.RandomState(0).normal(size=(4, n_channels, 5))
+    rocket = Rocket(n_kernels=50, random_state=0)
+    Xt = rocket.fit_transform(X).reshape(4, 50, 2)
+
+    _, _, _, dilations, paddings, _, _ = rocket.kernels
+    assert np.all(dilations == 1)
+    assert np.all(Xt[:, paddings == 0] == -1)
+    assert np.all(Xt[:, paddings > 0, 0] >= 0)

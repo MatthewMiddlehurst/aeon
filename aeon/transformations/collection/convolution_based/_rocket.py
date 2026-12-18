@@ -10,6 +10,7 @@ from sklearn.utils import check_random_state
 from aeon.transformations.collection import BaseCollectionTransformer, Normalizer
 from aeon.utils._parallel import _NUMBA_PARALLEL_LOCK
 from aeon.utils.validation import check_n_jobs
+from aeon.utils.validation.collection import is_equal_length
 
 
 class Rocket(BaseCollectionTransformer):
@@ -50,6 +51,10 @@ class Rocket(BaseCollectionTransformer):
     ROCKET implementation: input series are cast to float32 before the
     kernels are applied.
 
+    Unequal length series are supported. The kernel dilations are bounded by the
+    length of the first training case, and both features are -1 for a series too
+    short for a kernel to fit.
+
     References
     ----------
     .. [1] Tan, Chang Wei and Dempster, Angus and Bergmeir, Christoph
@@ -76,8 +81,9 @@ class Rocket(BaseCollectionTransformer):
         "output_data_type": "Tabular",
         "capability:multivariate": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
         "algorithm_type": "convolution",
-        "X_inner_type": "numpy3D",
+        "X_inner_type": ["np-list", "numpy3D"],
     }
 
     def __init__(
@@ -96,12 +102,13 @@ class Rocket(BaseCollectionTransformer):
     def _fit(self, X, y=None):
         """Generate random kernels adjusted to time series shape.
 
-        Infers time series length and number of channels from input numpy array,
+        Infers time series length and number of channels from the input collection,
         and generates random kernels.
 
         Parameters
         ----------
-        X : 3D np.ndarray of shape = (n_cases, n_channels, n_timepoints)
+        X : 3D np.ndarray of shape = (n_cases, n_channels, n_timepoints) or list of
+            2D np.ndarray of shape = (n_channels, n_timepoints_i)
             collection of time series to transform
         y : ignored argument for interface compatibility
 
@@ -120,18 +127,23 @@ class Rocket(BaseCollectionTransformer):
         n_channels = X[0].shape[0]
 
         # The only use of n_timepoints is to set the maximum dilation
-        n_timepoints = X[0].shape[1]
+        n_timepoints = self._get_dilation_length(X)
         self.kernels = _generate_kernels(
             n_timepoints, self.n_kernels, n_channels, self._random_state
         )
         return self
+
+    def _get_dilation_length(self, X):
+        """Return the series length used to bound the kernel dilations."""
+        return X[0].shape[1]
 
     def _transform(self, X, y=None):
         """Transform input time series using random convolutional kernels.
 
         Parameters
         ----------
-        X : 3D np.ndarray of shape = (n_cases, n_channels, n_timepoints)
+        X : 3D np.ndarray of shape = (n_cases, n_channels, n_timepoints) or list of
+            2D np.ndarray of shape = (n_channels, n_timepoints_i)
             collection of time series to transform
         y : ignored argument for interface compatibility
 
@@ -139,6 +151,9 @@ class Rocket(BaseCollectionTransformer):
         -------
         np.ndarray (n_cases, n_kernels), transformed features
         """
+        if is_equal_length(X):
+            X = np.asarray(X)
+
         if self.normalise:
             norm = Normalizer()
             X = norm.fit_transform(X)
@@ -157,7 +172,12 @@ class Rocket(BaseCollectionTransformer):
         # the output features are float32, so float64 input only adds
         # per-element promotion in the hot loop. asarray avoids a copy if X
         # is already float32.
-        X = np.asarray(X, dtype=np.float32)
+        if isinstance(X, list):
+            X = _pack_collection(X)
+            apply_kernels = _apply_kernels_unequal
+        else:
+            X = np.asarray(X, dtype=np.float32)
+            apply_kernels = _apply_kernels
 
         # the lock serialises parallel launches and the global thread-count
         # swap across Python threads, so ensemble members transforming in
@@ -167,10 +187,18 @@ class Rocket(BaseCollectionTransformer):
             prev_threads = get_num_threads()
             try:
                 set_num_threads(self._n_jobs)
-                X_ = _apply_kernels(X, self.kernels)
+                X_ = apply_kernels(X, self.kernels)
             finally:
                 set_num_threads(prev_threads)
         return X_
+
+
+def _pack_collection(X):
+    """Pack 2D series into a flat float32 buffer, case offsets and channel count."""
+    offsets = np.zeros(len(X) + 1, dtype=np.int64)
+    offsets[1:] = np.cumsum([x.size for x in X])
+    values = np.concatenate([x.ravel() for x in X], dtype=np.float32)
+    return values, offsets, X[0].shape[0]
 
 
 @njit(fastmath=True, cache=True)
@@ -228,7 +256,8 @@ def _generate_kernels(n_timepoints, n_kernels, n_channels, seed):
         dilation = 2 ** np.random.uniform(
             0, np.log2((n_timepoints - 1) / (_length - 1))
         )
-        dilation = np.int32(dilation)
+        # a kernel longer than the series would otherwise have a dilation of 0
+        dilation = np.int32(max(dilation, 1))
         dilations[i] = dilation
 
         padding = ((_length - 1) * dilation) // 2 if np.random.randint(2) == 1 else 0
@@ -254,6 +283,43 @@ def _generate_kernels(n_timepoints, n_kernels, n_channels, seed):
     cache=True,
 )
 def _apply_kernels(X, kernels):
+    n_cases = len(X)
+    n_kernels = len(kernels[1])
+
+    _X = np.zeros((n_cases, n_kernels * 2), dtype=np.float32)  # 2 features per kernel
+
+    for i in prange(n_cases):
+        _apply_kernels_to_case(X[i], kernels, _X[i])
+
+    # _X is already float32; astype would copy the whole feature matrix
+    return _X
+
+
+@njit(
+    parallel=True,
+    fastmath=True,
+    cache=True,
+)
+def _apply_kernels_unequal(X, kernels):
+    """Apply kernels to series packed by ``_pack_collection``."""
+    values, offsets, n_channels = X
+    n_cases = len(offsets) - 1
+    n_kernels = len(kernels[1])
+
+    _X = np.zeros((n_cases, n_kernels * 2), dtype=np.float32)
+
+    for i in prange(n_cases):
+        series = values[offsets[i] : offsets[i + 1]]
+        _apply_kernels_to_case(
+            series.reshape((n_channels, len(series) // n_channels)), kernels, _X[i]
+        )
+
+    return _X
+
+
+@njit(fastmath=True, cache=True)
+def _apply_kernels_to_case(X, kernels, _X):
+    """Write the features of every kernel for a single series to ``_X``."""
     (
         weights,
         lengths,
@@ -263,54 +329,44 @@ def _apply_kernels(X, kernels):
         n_channel_indices,
         channel_indices,
     ) = kernels
-    n_cases = len(X)
-    n_channels, _ = X[0].shape
-    n_kernels = len(lengths)
+    a1 = 0  # for weights
+    a2 = 0  # for channel_indices
+    a3 = 0  # for features
 
-    _X = np.zeros((n_cases, n_kernels * 2), dtype=np.float32)  # 2 features per kernel
+    for j in range(len(lengths)):
+        b1 = a1 + n_channel_indices[j] * lengths[j]
+        b2 = a2 + n_channel_indices[j]
 
-    for i in prange(n_cases):
-        a1 = 0  # for weights
-        a2 = 0  # for channel_indices
-        a3 = 0  # for features
+        if n_channel_indices[j] == 1:
+            _ppv, _max = _apply_kernel_univariate(
+                X[channel_indices[a2]],
+                weights[a1:b1],
+                lengths[j],
+                biases[j],
+                dilations[j],
+                paddings[j],
+            )
 
-        for j in range(n_kernels):
-            b1 = a1 + n_channel_indices[j] * lengths[j]
-            b2 = a2 + n_channel_indices[j]
+        else:
+            _weights = weights[a1:b1].reshape((n_channel_indices[j], lengths[j]))
 
-            if n_channel_indices[j] == 1:
-                _ppv, _max = _apply_kernel_univariate(
-                    X[i][channel_indices[a2]],
-                    weights[a1:b1],
-                    lengths[j],
-                    biases[j],
-                    dilations[j],
-                    paddings[j],
-                )
+            _ppv, _max = _apply_kernel_multivariate(
+                X,
+                _weights,
+                lengths[j],
+                biases[j],
+                dilations[j],
+                paddings[j],
+                n_channel_indices[j],
+                channel_indices[a2:b2],
+            )
 
-            else:
-                _weights = weights[a1:b1].reshape((n_channel_indices[j], lengths[j]))
+        _X[a3] = _ppv
+        _X[a3 + 1] = _max
 
-                _ppv, _max = _apply_kernel_multivariate(
-                    X[i],
-                    _weights,
-                    lengths[j],
-                    biases[j],
-                    dilations[j],
-                    paddings[j],
-                    n_channel_indices[j],
-                    channel_indices[a2:b2],
-                )
-
-            _X[i, a3] = _ppv
-            _X[i, a3 + 1] = _max
-
-            a1 = b1
-            a2 = b2
-            a3 = a3 + 2
-
-    # _X is already float32; astype would copy the whole feature matrix
-    return _X
+        a1 = b1
+        a2 = b2
+        a3 = a3 + 2
 
 
 @njit(fastmath=True, cache=True)
@@ -319,6 +375,8 @@ def _apply_kernel_univariate(X, weights, length, bias, dilation, padding):
     n_timepoints = len(X)
 
     output_length = (n_timepoints + (2 * padding)) - ((length - 1) * dilation)
+    if output_length < 1:
+        return np.float32(-1), np.float32(-1)
 
     _ppv = 0
     _max = -np.inf
@@ -353,6 +411,8 @@ def _apply_kernel_multivariate(
     n_columns, n_timepoints = X.shape
 
     output_length = (n_timepoints + (2 * padding)) - ((length - 1) * dilation)
+    if output_length < 1:
+        return np.float32(-1), np.float32(-1)
 
     _ppv = 0
     _max = -np.inf
