@@ -21,6 +21,11 @@ class IntervalForestRegressor(BaseIntervalForest, BaseRegressor):
 
     By default, uses a configuration similar to TimeSeriesFroest [1].
 
+    Unequal length series are supported using the approach described in [4]_ if
+    interval_selection_method is "random" and all series_transformers are aeon
+    transformers which support unequal length. See ``RandomIntervals`` for how intervals
+    are extracted.
+
     Parameters
     ----------
     base_estimator : BaseEstimator or None, default=None
@@ -101,6 +106,10 @@ class IntervalForestRegressor(BaseIntervalForest, BaseRegressor):
         The value to replace NaNs and infinite values with before fitting the base
         estimator. int or float input will replace with the specified value, while
         "nan" will replace infinite values with NaNs. If None, do not replace NaNs.
+
+        Ignored if base_estimator is None and the series seen in fit are unequal
+        length, where "nan" is used. Intervals which cannot be extracted from shorter
+        series have NaN features.
     time_limit_in_minutes : int, default=0
         Time contract to limit build time in minutes, overriding n_estimators.
         Default of 0 means n_estimators are used.
@@ -127,7 +136,7 @@ class IntervalForestRegressor(BaseIntervalForest, BaseRegressor):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, or of the longest series if unequal length.
     total_intervals_ : int
         Total number of intervals per tree from all representations.
     estimators_ : list of shape (n_estimators) of BaseEstimator
@@ -144,6 +153,9 @@ class IntervalForestRegressor(BaseIntervalForest, BaseRegressor):
        IEEE International Conference on Big Data 2020
     .. [3] Cabello, Nestor, et al. "Fast and Accurate Time Series Classification
        Through Supervised Interval Search." IEEE ICDM 2020
+    .. [4] Matthew Middlehurst and Anthony Bagnall. "Classifying unequal length time
+       series with HIVE-COTE 2.0." 11th International Conference on Big Data Analytics
+       (ICBDA), 2026. DOI: 10.1109/ICBDA69616.2026.11762848
 
     Examples
     --------
@@ -165,6 +177,8 @@ class IntervalForestRegressor(BaseIntervalForest, BaseRegressor):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "interval",
     }
 
@@ -203,6 +217,8 @@ class IntervalForestRegressor(BaseIntervalForest, BaseRegressor):
             n_jobs=n_jobs,
             parallel_backend=parallel_backend,
         )
+
+        self.set_tags(**{"capability:unequal_length": self._supports_unequal_length()})
 
     def _fit(self, X, y):
         return super()._fit(X, y)

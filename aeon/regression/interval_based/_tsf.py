@@ -28,6 +28,9 @@ class TimeSeriesForestRegressor(BaseIntervalForest, BaseRegressor):
     intervals with replacement and does not use the tree splitting criteria
     refinement described in [1].
 
+    Unequal length series are supported using the approach described in [2]_, see
+    ``RandomIntervals`` for how intervals are extracted.
+
     Parameters
     ----------
     base_estimator : BaseEstimator or None, default=None
@@ -98,7 +101,8 @@ class TimeSeriesForestRegressor(BaseIntervalForest, BaseRegressor):
     n_channels_ : int
         The number of channels per case in the training set.
     n_timepoints_ : int
-        The length of each series in the training set.
+        The length of each series in the training set, or of the longest series if
+        unequal length.
     total_intervals_ : int
         Total number of intervals per tree from all representations.
     estimators_ : list of shape (n_estimators) of BaseEstimator
@@ -110,6 +114,9 @@ class TimeSeriesForestRegressor(BaseIntervalForest, BaseRegressor):
     ----------
     .. [1] H.Deng, G.Runger, E.Tuv and M.Vladimir, "A time series forest for
        classification and feature extraction", Information Sciences, 239, 2013
+    .. [2] Matthew Middlehurst and Anthony Bagnall. "Classifying unequal length time
+       series with HIVE-COTE 2.0." 11th International Conference on Big Data Analytics
+       (ICBDA), 2026. DOI: 10.1109/ICBDA69616.2026.11762848
 
     Examples
     --------
@@ -131,6 +138,8 @@ class TimeSeriesForestRegressor(BaseIntervalForest, BaseRegressor):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "interval",
     }
 

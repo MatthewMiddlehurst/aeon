@@ -30,11 +30,15 @@ class TimeSeriesForestClassifier(BaseIntervalForest, BaseClassifier):
     refinement described in [1] (this can be done with the CITClassifier base
     estimator).
 
+    Unequal length series are supported using the approach described in [2]_, see
+    ``RandomIntervals`` for how intervals are extracted.
+
     Parameters
     ----------
     base_estimator : BaseEstimator or None, default=None
         scikit-learn BaseEstimator used to build the interval ensemble. If None, use a
-        simple decision tree.
+        simple decision tree, or ``ContinuousIntervalTree()`` if the series seen in fit
+        are unequal length.
     n_estimators : int, default=200
         Number of estimators to build for the ensemble.
     n_intervals : int, str, list or tuple, default="sqrt"
@@ -102,7 +106,8 @@ class TimeSeriesForestClassifier(BaseIntervalForest, BaseClassifier):
     n_channels_ : int
         The number of channels per case in the training set.
     n_timepoints_ : int
-        The length of each series in the training set.
+        The length of each series in the training set, or of the longest series if
+        unequal length.
     n_classes_ : int
         Number of classes. Extracted from the data.
     classes_ : ndarray of shape (n_classes_)
@@ -124,6 +129,9 @@ class TimeSeriesForestClassifier(BaseIntervalForest, BaseClassifier):
     ----------
     .. [1] H.Deng, G.Runger, E.Tuv and M.Vladimir, "A time series forest for
        classification and feature extraction", Information Sciences, 239, 2013
+    .. [2] Matthew Middlehurst and Anthony Bagnall. "Classifying unequal length time
+       series with HIVE-COTE 2.0." 11th International Conference on Big Data Analytics
+       (ICBDA), 2026. DOI: 10.1109/ICBDA69616.2026.11762848
 
     Examples
     --------
@@ -143,6 +151,8 @@ class TimeSeriesForestClassifier(BaseIntervalForest, BaseClassifier):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "interval",
     }
 

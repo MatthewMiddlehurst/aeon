@@ -1,5 +1,6 @@
 """Test interval pipelines."""
 
+import numpy as np
 import pytest
 from sklearn.svm import SVC
 
@@ -7,7 +8,10 @@ from aeon.classification.interval_based import (
     RandomIntervalClassifier,
     SupervisedIntervalClassifier,
 )
-from aeon.testing.testing_data import EQUAL_LENGTH_UNIVARIATE_CLASSIFICATION
+from aeon.testing.testing_data import (
+    EQUAL_LENGTH_UNIVARIATE_CLASSIFICATION,
+    UNEQUAL_LENGTH_UNIVARIATE_CLASSIFICATION,
+)
 from aeon.testing.utils.estimator_checks import _assert_predict_probabilities
 from aeon.utils.validation._dependencies import _check_soft_dependencies
 
@@ -98,3 +102,15 @@ def test_rstsf_transformers_attribute_lifecycle():
     assert not hasattr(clf, "_transformers")
     assert hasattr(clf, "series_transformers_")
     assert not hasattr(clf, "_series_transformers")
+
+
+def test_random_interval_classifier_fit_equal_predict_unequal():
+    """Test the default estimator predicts unequal length after an equal length fit."""
+    X_train, y_train = EQUAL_LENGTH_UNIVARIATE_CLASSIFICATION["numpy3D"]["train"]
+    X_test, _ = UNEQUAL_LENGTH_UNIVARIATE_CLASSIFICATION["np-list"]["test"]
+    X_test = [X_test[0][:, :4], np.tile(X_test[1], 3)] + X_test[2:]
+
+    clf = RandomIntervalClassifier(n_intervals=5, random_state=0)
+    clf.fit(X_train, y_train)
+    assert np.isnan(clf.transformer_.transform(X_test)[0]).any()
+    _assert_predict_probabilities(clf.predict_proba(X_test), X_test, n_classes=2)
