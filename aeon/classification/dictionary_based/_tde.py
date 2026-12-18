@@ -19,8 +19,10 @@ from numba.typed import Dict
 from sklearn.utils import check_random_state
 
 from aeon.classification.base import BaseClassifier
+from aeon.transformations.collection.unequal_length import Padder, Resizer, Truncator
 from aeon.utils.numba.general import AEON_NUMBA_STD_THRESHOLD
 from aeon.utils.validation import check_n_jobs
+from aeon.utils.validation.collection import is_equal_length
 
 # largest number of cases for which the LOOCV nearest neighbour search
 # materialises the full similarity matrix (n^2 int32); above this the
@@ -74,6 +76,11 @@ class TemporalDictionaryEnsemble(BaseClassifier):
     found using b. A histogram of words for each series is formed and stored,
     using a spatial pyramid of h levels. For multivariate series, accuracy
     from a reduced histogram is used to select channels.
+
+    For unequal length series the parameter search also selects how each ensemble
+    member handles length, as described in [2]_: using the series as they are,
+    resizing to the longest series used to train the member, or padding to it with
+    noise.
 
     fit involves finding n histograms.
     predict uses 1 nearest neighbour with the histogram intersection
@@ -133,7 +140,7 @@ class TemporalDictionaryEnsemble(BaseClassifier):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, the longest if the train series are unequal length.
     estimators_ : list of shape (n_estimators) of IndividualTDE
         The collections of estimators trained in fit.
     n_estimators_ : int
@@ -158,6 +165,9 @@ class TemporalDictionaryEnsemble(BaseClassifier):
         "The Temporal Dictionary Ensemble (TDE) Classifier for Time Series
         Classification", in proceedings of the European Conference on Machine Learning
         and Principles and Practice of Knowledge Discovery in Databases, 2020.
+    .. [2] Matthew Middlehurst and Anthony Bagnall
+        "Classifying unequal length time series with HIVE-COTE 2.0", in proceedings
+        of the 11th International Conference on Big Data Analytics, 2026.
 
     Examples
     --------
@@ -180,6 +190,8 @@ class TemporalDictionaryEnsemble(BaseClassifier):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "dictionary",
     }
 
@@ -243,8 +255,9 @@ class TemporalDictionaryEnsemble(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
-            The training data shape = (n_cases, n_channels, n_timepoints).
+        X : 3D np.ndarray or list of 2D np.ndarray
+            The training data shape = (n_cases, n_channels, n_timepoints), or a
+            list of (n_channels, n_timepoints_i) arrays for unequal length series.
         y : 1D np.ndarray
             The class labels shape = (n_cases).
 
@@ -266,8 +279,11 @@ class TemporalDictionaryEnsemble(BaseClassifier):
                 stacklevel=2,
             )
 
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = max(x.shape[1] for x in X)
         self._n_jobs = check_n_jobs(self.n_jobs)
+        unequal_length = not is_equal_length(X)
 
         self.estimators_ = []
         self.weights_ = []
@@ -291,7 +307,9 @@ class TemporalDictionaryEnsemble(BaseClassifier):
         if win_inc < 1:
             win_inc = 1
 
-        possible_parameters = self._unique_parameters(max_window, win_inc)
+        possible_parameters = self._unique_parameters(
+            max_window, win_inc, unequal_length
+        )
         # float array mirror of possible_parameters for the kernel ridge
         # parameter selection, kept in sync as parameters are popped
         candidate_parameters = np.array(possible_parameters, dtype=np.float64)
@@ -375,7 +393,7 @@ class TemporalDictionaryEnsemble(BaseClassifier):
                 subsample = rng.choice(
                     self.n_cases_, size=subsample_size, replace=False
                 )
-                X_subsample = X[subsample]
+                X_subsample = _select_cases(X, subsample)
                 y_subsample = y[subsample]
                 if len(np.unique(y_subsample)) > 1:
                     break
@@ -384,7 +402,9 @@ class TemporalDictionaryEnsemble(BaseClassifier):
             # over members in predict, so member-level threads would only
             # oversubscribe
             tde = IndividualTDE(
-                *parameters,
+                *parameters[:5],
+                resize=unequal_length and parameters[5],
+                pad=unequal_length and parameters[6],
                 bigrams=use_bigrams,
                 channel_threshold=self.channel_threshold,
                 max_channels=self.max_channels,
@@ -434,6 +454,11 @@ class TemporalDictionaryEnsemble(BaseClassifier):
             train_time = time.perf_counter() - start_time
 
             if log_each_candidate:
+                length_parameters = (
+                    f"resize={parameters[5]}, pad={parameters[6]}, "
+                    if unequal_length
+                    else ""
+                )
                 candidate_duration = train_time - previous_train_time
                 previous_train_time = train_time
                 if num_classifiers == 1:
@@ -462,7 +487,8 @@ class TemporalDictionaryEnsemble(BaseClassifier):
                     f"[{type(self).__name__}] Candidate {num_classifiers}: "
                     f"window_size={parameters[0]}, word_length={parameters[1]}, "
                     f"norm={parameters[2]}, levels={parameters[3]}, "
-                    f"igb={parameters[4]}, accuracy={tde._accuracy:.4f}, "
+                    f"igb={parameters[4]}, {length_parameters}"
+                    f"accuracy={tde._accuracy:.4f}, "
                     f"status={candidate_status}, retained={len(self.estimators_)}, "
                     f"elapsed={train_time:.2f}s, {time_estimate}"
                 )
@@ -519,9 +545,10 @@ class TemporalDictionaryEnsemble(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
+        X : 3D np.ndarray or list of 2D np.ndarray
             The data to make predictions for, shape = (n_cases, n_channels,
-            n_timepoints).
+            n_timepoints), or a list of (n_channels, n_timepoints_i) arrays for
+            unequal length series.
 
         Returns
         -------
@@ -542,9 +569,10 @@ class TemporalDictionaryEnsemble(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
+        X : 3D np.ndarray or list of 2D np.ndarray
             The data to make predictions for, shape = (n_cases, n_channels,
-            n_timepoints).
+            n_timepoints), or a list of (n_channels, n_timepoints_i) arrays for
+            unequal length series.
 
         Returns
         -------
@@ -553,7 +581,7 @@ class TemporalDictionaryEnsemble(BaseClassifier):
             n_cases, n_classes_).
 
         """
-        sums = np.zeros((X.shape[0], self.n_classes_))
+        sums = np.zeros((len(X), self.n_classes_))
 
         # each member's predict is dominated by nogil numba kernels, so
         # thread-based parallelism over members scales. X is validated once
@@ -568,7 +596,7 @@ class TemporalDictionaryEnsemble(BaseClassifier):
             all_preds = [clf._predict(X) for clf in self.estimators_]
 
         for n, preds in enumerate(all_preds):
-            for i in range(0, X.shape[0]):
+            for i in range(0, len(X)):
                 sums[i, self._class_dictionary[preds[i]]] += self.weights_[n]
 
         return sums / (np.ones(self.n_classes_) * self._weight_sum)
@@ -609,7 +637,7 @@ class TemporalDictionaryEnsemble(BaseClassifier):
                 # X[oob] is a subset of the already-validated X passed to
                 # this method, so _predict is called directly as in
                 # _predict_proba above
-                preds = clf._predict(X[oob])
+                preds = clf._predict(_select_cases(X, oob))
 
                 for n, pred in enumerate(preds):
                     results[oob[n]][self._class_dictionary[pred]] += self.weights_[i]
@@ -639,7 +667,7 @@ class TemporalDictionaryEnsemble(BaseClassifier):
 
         return min_acc, min_acc_idx
 
-    def _unique_parameters(self, max_window, win_inc):
+    def _unique_parameters(self, max_window, win_inc, unequal_length):
         possible_parameters = [
             [win_size, word_len, normalise, levels, igb]
             for normalise in self._norm_options
@@ -648,6 +676,15 @@ class TemporalDictionaryEnsemble(BaseClassifier):
             for levels in self._levels
             for igb in self._igb_options
         ]
+
+        if unequal_length:
+            # resize, pad
+            length_options = [[False, False], [True, False], [False, True]]
+            possible_parameters = [
+                parameters + options
+                for parameters in possible_parameters
+                for options in length_options
+            ]
 
         return possible_parameters
 
@@ -748,6 +785,11 @@ class IndividualTDE(BaseClassifier):
     predict uses 1 nearest neighbour with the histogram intersection similarity
     function.
 
+    For unequal length series, words are extracted from the series as they are unless
+    ``resize`` or ``pad`` is set [2]_. Series shorter than ``window_size`` are zero
+    padded to produce a single word, and windows extending past the length of the
+    longest train series are discarded.
+
     Parameters
     ----------
     window_size : int, default=10
@@ -774,6 +816,12 @@ class IndividualTDE(BaseClassifier):
     channel_threshold : float, default=0.85
         Accuracy threshold as a proportion of the highest accuracy channel for words
         extracted from each channel. Only applicable for multivariate data.
+    resize : bool, default=False
+        Whether to resize all series to the length of the longest train series using
+        linear interpolation.
+    pad : bool, default=False
+        Whether to pad all series to the length of the longest train series with low
+        amplitude noise. Longer series in predict are truncated.
 
     Attributes
     ----------
@@ -786,7 +834,7 @@ class IndividualTDE(BaseClassifier):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, the longest if the train series are unequal length.
 
     See Also
     --------
@@ -805,6 +853,9 @@ class IndividualTDE(BaseClassifier):
         "The Temporal Dictionary Ensemble (TDE) Classifier for Time Series
         Classification", in proceedings of the European Conference on Machine Learning
         and Principles and Practice of Knowledge Discovery in Databases, 2020.
+    .. [2] Matthew Middlehurst and Anthony Bagnall
+        "Classifying unequal length time series with HIVE-COTE 2.0", in proceedings
+        of the 11th International Conference on Big Data Analytics, 2026.
 
     Examples
     --------
@@ -821,6 +872,8 @@ class IndividualTDE(BaseClassifier):
     _tags = {
         "capability:multivariate": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
     }
 
     def __init__(
@@ -835,6 +888,8 @@ class IndividualTDE(BaseClassifier):
         random_state=None,
         max_channels=20,
         channel_threshold=0.85,
+        resize=False,
+        pad=False,
     ):
         self.window_size = window_size
         self.word_length = word_length
@@ -848,6 +903,10 @@ class IndividualTDE(BaseClassifier):
         self.max_channels = max_channels
         self.n_jobs = n_jobs
         self.random_state = random_state
+
+        # unequal length
+        self.resize = resize
+        self.pad = pad
 
         self.n_cases_ = 0
         self.n_channels_ = 0
@@ -869,8 +928,9 @@ class IndividualTDE(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
-            The training data shape = (n_cases, n_channels, n_timepoints).
+        X : 3D np.ndarray or list of 2D np.ndarray
+            The training data shape = (n_cases, n_channels, n_timepoints), or a
+            list of (n_channels, n_timepoints_i) arrays for unequal length series.
         y : 1D np.ndarray
             The training labels, shape = (n_cases).
 
@@ -884,9 +944,17 @@ class IndividualTDE(BaseClassifier):
         Changes state by creating a fitted model that updates attributes
         ending in "_" and sets is_fitted flag to True.
         """
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = max(x.shape[1] for x in X)
         self._n_jobs = check_n_jobs(self.n_jobs)
         self._class_vals = y
+
+        if self.resize or self.pad:
+            rng = check_random_state(self.random_state)
+            X = self._equalise_length(X, rng)
+            # predict must not repeat the train noise, as windows of it would match
+            self._pad_seed = rng.randint(np.iinfo(np.int32).max)
 
         # select channels using accuracy estimate if multivariate
         if self.n_channels_ > 1:
@@ -910,7 +978,7 @@ class IndividualTDE(BaseClassifier):
                 )
             )
             self._transformed_data = self._transformers[0].fit_transform(
-                np.ascontiguousarray(X[:, 0, :]), y
+                _select_channel(X, 0), y
             )
 
         self._clear_transformer_fit_cache()
@@ -920,29 +988,31 @@ class IndividualTDE(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
+        X : 3D np.ndarray or list of 2D np.ndarray
             The data to make predictions for, shape = (n_cases, n_channels,
-            n_timepoints).
+            n_timepoints), or a list of (n_channels, n_timepoints_i) arrays for
+            unequal length series.
 
         Returns
         -------
         1D np.ndarray
             The predicted class labels shape = (n_cases).
         """
-        n_cases = X.shape[0]
+        n_cases = len(X)
+
+        if self.resize or self.pad:
+            X = self._equalise_length(X, self._pad_seed)
 
         if self.n_channels_ > 1:
             channel_words = [
-                self._transformers[i].transform(np.ascontiguousarray(X[:, channel, :]))
+                self._transformers[i].transform(_select_channel(X, channel))
                 for i, channel in enumerate(self._channels)
             ]
             test_bags = self._combine_channel_bags(
                 channel_words, self._channels, n_cases
             )
         else:
-            test_bags = self._transformers[0].transform(
-                np.ascontiguousarray(X[:, 0, :])
-            )
+            test_bags = self._transformers[0].transform(_select_channel(X, 0))
 
         # all test-vs-train similarities in numba calls that release the GIL,
         # then a cheap per-case tie-break loop. With n_jobs > 1 the test
@@ -987,6 +1057,16 @@ class IndividualTDE(BaseClassifier):
                 for i in range(n_cases)
             ]
         return np.array(classes)
+
+    def _equalise_length(self, X, random_state):
+        length = self.n_timepoints_
+        if self.resize:
+            return Resizer(resized_length=length).fit_transform(X)
+
+        X = Truncator(truncated_length=length, error_on_short=False).fit_transform(X)
+        return Padder(
+            padded_length=length, add_noise=0.001, random_state=random_state
+        ).fit_transform(X)
 
     def _clear_transformer_fit_cache(self):
         for transformer in self._transformers:
@@ -1060,9 +1140,7 @@ class IndividualTDE(BaseClassifier):
                 )
             )
 
-            X_channel = np.ascontiguousarray(X[:, channel, :])
-
-            transformers[channel].fit(X_channel, y)
+            transformers[channel].fit(_select_channel(X, channel), y)
             sfa = transformers[channel].binning_bags()
             transformers[channel].keep_binning_dft = False
             transformers[channel]._binning_dft = None
@@ -1102,6 +1180,16 @@ class IndividualTDE(BaseClassifier):
 
         nn_idx = nn_predict_loocv(*bags, train_num)
         return self._class_vals[nn_idx] if nn_idx >= 0 else None
+
+
+def _select_cases(X, cases):
+    return [X[i] for i in cases] if isinstance(X, list) else X[cases]
+
+
+def _select_channel(X, channel):
+    if isinstance(X, list):
+        return [x[channel] for x in X]
+    return np.ascontiguousarray(X[:, channel, :])
 
 
 def histogram_intersection(first, second):
@@ -1157,6 +1245,10 @@ LETTER_BITS = 2
 
 class _TDE_SFA:
     """Symbolic Fourier Approximation transform, TDE feature set only.
+
+    Input is a 2D (or squeezable 3D) array, or a list of 1D arrays if the series are
+    unequal length. Series shorter than the window are zero padded to produce a single
+    word, and windows extending past the longest series seen in fit are discarded.
 
     Parameters
     ----------
@@ -1226,11 +1318,10 @@ class _TDE_SFA:
         self._binning_dft = None
 
     def fit(self, X, y=None):
-        """Learn breakpoints from X (2D or squeezable 3D array)."""
-        X = self._check_X(X)
+        """Learn breakpoints from X."""
+        fit_X = X
+        X, lengths = self._check_X(X)
         n_cases, self.n_timepoints = X.shape
-        if self.window_size > self.n_timepoints:
-            raise ValueError("window_size larger than series length")
         if self.binning_method == "information-gain" and y is None:
             raise ValueError("y is required for information gain binning")
 
@@ -1242,11 +1333,9 @@ class _TDE_SFA:
             self.inverse_sqrt_win_size,
         )
 
-        num_windows_per_inst = int(math.ceil(self.n_timepoints / self.window_size))
-        idx = np.empty(num_windows_per_inst, dtype=np.int64)
-        for i in range(num_windows_per_inst - 1):
-            idx[i] = i * self.window_size
-        idx[-1] = self.n_timepoints - self.window_size
+        # non-overlapping windows, with the last one aligned to the end of the series
+        n_binning_windows = -(-lengths // self.window_size)
+        window_range = np.arange(n_binning_windows.max())
 
         direct_binning_dft = None
         if self.binning_method == "information-gain" or self.keep_binning_dft:
@@ -1256,28 +1345,31 @@ class _TDE_SFA:
                 self.dft_length,
                 self.norm,
                 self.inverse_sqrt_win_size,
-                num_windows_per_inst,
+                len(window_range),
+                lengths,
             )
 
-        binning_dft = (
-            direct_binning_dft
-            if self.binning_method == "information-gain"
-            else mft[:, idx, :]
-        )
+        if self.binning_method == "information-gain":
+            binning_dft = direct_binning_dft
+        else:
+            starts = np.minimum(
+                window_range * self.window_size, lengths[:, None] - self.window_size
+            )
+            binning_dft = mft[np.arange(n_cases)[:, None], starts]
 
-        flat = np.ascontiguousarray(
-            binning_dft.reshape(n_cases * num_windows_per_inst, mft.shape[2])
-        )
+        # drop the rows past the last window of shorter series
+        flat = binning_dft[window_range < n_binning_windows[:, None]]
         if self.binning_method == "information-gain":
             # one label per binning window
-            self.breakpoints = self._igb(flat, np.repeat(y, num_windows_per_inst))
+            self.breakpoints = self._igb(flat, np.repeat(y, n_binning_windows))
         else:
             self.breakpoints = self._mcb_equi_depth(flat)
 
-        self._fit_X = X
-        self._fit_mft = mft
+        # window DFTs and the number of windows for each case
+        self._fit_X = fit_X
+        self._fit_mft = (mft, lengths - self.window_size + 1)
         self._binning_dft = (
-            np.ascontiguousarray(direct_binning_dft) if self.keep_binning_dft else None
+            (direct_binning_dft, n_binning_windows) if self.keep_binning_dft else None
         )
         return self
 
@@ -1291,31 +1383,37 @@ class _TDE_SFA:
             offsets[i]:offsets[i+1], sorted lexicographically by
             (keys1, keys2). counts is uint32.
         """
-        X = self._check_X(X)
         if self._fit_X is not None and X is self._fit_X:
-            mft = self._fit_mft
-        else:
-            mft = _mft_all(
-                X,
-                self.window_size,
-                self.dft_length + self.norm_offset,
-                self.norm_offset,
-                self.inverse_sqrt_win_size,
-            )
-        return self._bags(mft)
+            return self._bags(*self._fit_mft)
+
+        X, lengths = self._check_X(X)
+        if X.shape[1] > self.n_timepoints:
+            # the spatial pyramid only covers the longest series seen in fit, later
+            # windows would overflow the quadrant bits in _bags_from_dft
+            X = np.ascontiguousarray(X[:, : self.n_timepoints])
+            lengths = np.minimum(lengths, self.n_timepoints)
+
+        mft = _mft_all(
+            X,
+            self.window_size,
+            self.dft_length + self.norm_offset,
+            self.norm_offset,
+            self.inverse_sqrt_win_size,
+        )
+        return self._bags(mft, lengths - self.window_size + 1)
 
     def fit_transform(self, X, y=None):
         """Fit and transform sharing the MFT computation."""
         self.fit(X, y)
-        return self._bags(self._fit_mft)
+        return self._bags(*self._fit_mft)
 
     def binning_bags(self):
         """Bags built from the binning DFT (reduced bags for channel selection)."""
         if self._binning_dft is None:
             raise ValueError("fit with keep_binning_dft=True first")
-        return self._bags(self._binning_dft)
+        return self._bags(*self._binning_dft)
 
-    def _bags(self, dfts):
+    def _bags(self, dfts, case_windows):
         return _bags_from_dft(
             dfts,
             self.breakpoints,
@@ -1325,14 +1423,32 @@ class _TDE_SFA:
             self.n_timepoints,
             self.levels,
             self.bigrams,
+            case_windows,
         )
 
     def _check_X(self, X):
-        if X.ndim == 3:
-            if X.shape[1] != 1:
-                raise ValueError("only univariate input, slice channels in TDE")
-            X = X.reshape(X.shape[0], X.shape[2])
-        return np.ascontiguousarray(X, dtype=np.float64)
+        """Return X as a 2D array and the length of each series.
+
+        Shorter series are right padded with zeros. The lengths exclude this padding,
+        apart from any needed to reach window_size.
+        """
+        if isinstance(X, list):
+            lengths = np.array([len(x) for x in X], dtype=np.int64)
+            X_2d = np.zeros((len(X), lengths.max()))
+            for i, x in enumerate(X):
+                X_2d[i, : len(x)] = x
+            X = X_2d
+        else:
+            if X.ndim == 3:
+                if X.shape[1] != 1:
+                    raise ValueError("only univariate input, slice channels in TDE")
+                X = X.reshape(X.shape[0], X.shape[2])
+            X = np.ascontiguousarray(X, dtype=np.float64)
+            lengths = np.full(X.shape[0], X.shape[1], dtype=np.int64)
+
+        if X.shape[1] < self.window_size:
+            X = np.pad(X, ((0, 0), (0, self.window_size - X.shape[1])))
+        return X, np.maximum(lengths, self.window_size)
 
     def _mcb_equi_depth(self, dft):
         total = dft.shape[0]
@@ -1465,7 +1581,13 @@ def _mft_all(X, window_size, length, norm_offset, inverse_sqrt_win_size):
 
 @njit(fastmath=True, cache=True, nogil=True)
 def _binning_dft_all(
-    X, window_size, dft_length, norm, inverse_sqrt_win_size, num_windows_per_inst
+    X,
+    window_size,
+    dft_length,
+    norm,
+    inverse_sqrt_win_size,
+    num_windows_per_inst,
+    lengths=None,
 ):
     n_cases, n_timepoints = X.shape
     start = 2 if norm else 0
@@ -1484,11 +1606,9 @@ def _binning_dft_all(
     out = np.zeros((n_cases, num_windows_per_inst, dft_length))
     for case in range(n_cases):
         series = X[case]
+        length = n_timepoints if lengths is None else lengths[case]
         for window in range(num_windows_per_inst):
-            if window == num_windows_per_inst - 1:
-                offset = n_timepoints - window_size
-            else:
-                offset = window * window_size
+            offset = min(window * window_size, length - window_size)
 
             series_sum = 0.0
             for n in range(window_size):
@@ -1533,12 +1653,14 @@ def _bags_from_dft(
     n_timepoints,
     levels,
     bigrams,
+    case_windows=None,
 ):
     """Words and aggregated bags for all cases from their window DFTs.
 
     Numerosity reduction is always applied; the alphabet is fixed at 4
     (2 bits per letter). Output bags are sorted lexicographically by
-    (key1, key2).
+    (key1, key2). case_windows is the number of leading windows to use for each
+    case, defaulting to all of them.
 
     Bag events carry no explicit values: a bigram always counts 1 and a
     pyramid unigram counts 2**level, which is recoverable from its quadrant.
@@ -1567,9 +1689,11 @@ def _bags_from_dft(
 
     pos = 0
     for c in range(n_cases):
+        n_case_windows = n_windows if case_windows is None else case_windows[c]
+
         # one word per window; letter = number of breakpoints below the
         # value (branchless, alphabet 4, last breakpoint is DBL_MAX)
-        for wi in range(n_windows):
+        for wi in range(n_case_windows):
             word = np.int64(0)
             for i in range(word_length):
                 v = dfts[c, wi, i]
@@ -1586,7 +1710,7 @@ def _bags_from_dft(
         n_b = 0
         last_word = np.int64(-1)
         repeat_words = 0
-        for wi in range(n_windows):
+        for wi in range(n_case_windows):
             word = words[wi]
 
             if word == last_word:

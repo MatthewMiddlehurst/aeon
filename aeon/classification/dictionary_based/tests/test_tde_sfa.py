@@ -127,16 +127,13 @@ def test_tde_sfa_validates_input_shape_and_fit_requirements():
     """Test runtime validation for input shape and fit prerequisites.
 
     TDE slices one channel at a time before calling ``_TDE_SFA``. This checks
-    that accidental multivariate input, oversized windows, missing IGB labels
-    and missing retained binning DFTs all raise clear errors.
+    that accidental multivariate input, missing IGB labels and missing retained
+    binning DFTs all raise clear errors.
     """
     X, _ = _make_toy_data(n_cases=4, n_timepoints=12)
 
     with pytest.raises(ValueError, match="univariate"):
         _TDE_SFA()._check_X(np.zeros((2, 2, 12)))
-
-    with pytest.raises(ValueError, match="larger"):
-        _TDE_SFA(window_size=13).fit(X)
 
     with pytest.raises(ValueError, match="y is required"):
         _TDE_SFA(binning_method="information-gain").fit(X)
@@ -198,6 +195,69 @@ def test_transform_handles_fit_array_and_new_array_paths():
 
     assert _convert_new_bags(sfa.transform(X_2d)) == fit_bags
     assert len(_convert_new_bags(sfa.transform(X_new))) == X_new.shape[0]
+
+
+@pytest.mark.parametrize("binning_method", ["equi-depth", "information-gain"])
+def test_unequal_length_series_match_processing_each_series_alone(binning_method):
+    """Test unequal length input against running the array path on each series.
+
+    The breakpoints must be learned from only the binning windows inside each
+    series, and the bag of each series must not depend on the others in the
+    collection. The series shorter than the window is zero padded to one word.
+    """
+    window_size = 8
+    X, y = _make_toy_data(n_cases=9, n_timepoints=30)
+    X = [x[0, :n] for x, n in zip(X, [30, 24, 17, 9, 8, 5, 23, 25, 12])]
+
+    sfa = _TDE_SFA(
+        word_length=6,
+        window_size=window_size,
+        levels=3,
+        binning_method=binning_method,
+        bigrams=True,
+        keep_binning_dft=True,
+    )
+    bags = _convert_new_bags(sfa.fit_transform(X, y))
+    binning_bags = _convert_new_bags(sfa.binning_bags())
+
+    padded = [np.pad(x, (0, max(0, window_size - len(x)))) for x in X]
+    inverse_sqrt = 1.0 / math.sqrt(window_size)
+    dfts = []
+    for x in padded:
+        n_windows = math.ceil(len(x) / window_size)
+        dfts.append(
+            _binning_dft_all(x[None, :], window_size, 6, False, inverse_sqrt, n_windows)
+        )
+    flat = np.concatenate([dft[0] for dft in dfts])
+    labels = np.repeat(y, [dft.shape[1] for dft in dfts])
+    expected = (
+        sfa._igb(flat, labels)
+        if binning_method == "information-gain"
+        else sfa._mcb_equi_depth(flat)
+    )
+    np.testing.assert_allclose(sfa.breakpoints, expected)
+
+    for i, x in enumerate(X):
+        assert [bags[i]] == _convert_new_bags(sfa.transform(x[None, :]))
+        assert [binning_bags[i]] == _convert_new_bags(sfa._bags(dfts[i], None))
+    # one unigram for each pyramid level
+    assert [(q, count) for _, q, count in bags[5]] == [(0, 1), (1, 2), (3, 4)]
+
+
+def test_transform_discards_windows_past_longest_train_series():
+    """Test series longer than the longest train series do not corrupt words.
+
+    The pyramid quadrant is packed into the low 3 bits of the word key, so a
+    window far past the train length would overflow into the word itself.
+    """
+    X, y = _make_toy_data(n_cases=6, n_timepoints=20)
+    X_long, _ = _make_toy_data(n_cases=6, n_timepoints=100, seed=1)
+
+    sfa = _TDE_SFA(word_length=6, window_size=6, levels=3, bigrams=True)
+    sfa.fit([x[0, :n] for x, n in zip(X, [20, 12, 15, 18, 9, 20])], y)
+
+    expected = _convert_new_bags(sfa.transform(X_long[:, :, :20]))
+    assert _convert_new_bags(sfa.transform(X_long)) == expected
 
 
 def test_binning_bags_use_retained_direct_dft():
