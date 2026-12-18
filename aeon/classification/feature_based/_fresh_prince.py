@@ -75,7 +75,9 @@ class FreshPRINCEClassifier(BaseClassifier):
     """
 
     _tags = {
+        "X_inner_type": ["np-list", "numpy3D"],
         "capability:multivariate": True,
+        "capability:unequal_length": True,
         "capability:multithreading": True,
         "capability:train_estimate": True,
         "algorithm_type": "feature",
@@ -114,8 +116,9 @@ class FreshPRINCEClassifier(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
-            The training data shape = (n_cases, n_channels, n_timepoints).
+        X : 3D np.ndarray of shape (n_cases, n_channels, n_timepoints) or list of
+            2D np.ndarray of shape (n_channels, n_timepoints_i)
+            The training data.
         y : 1D np.ndarray
             The training labels, shape = (n_cases).
 
@@ -138,9 +141,9 @@ class FreshPRINCEClassifier(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
-            The data to make predictions for, shape = (n_cases, n_channels,
-            n_timepoints).
+        X : 3D np.ndarray of shape (n_cases, n_channels, n_timepoints) or list of
+            2D np.ndarray of shape (n_channels, n_timepoints_i)
+            The data to make predictions for.
 
         Returns
         -------
@@ -154,9 +157,9 @@ class FreshPRINCEClassifier(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray
-            The data to make predictions for, shape = (n_cases, n_channels,
-            n_timepoints).
+        X : 3D np.ndarray of shape (n_cases, n_channels, n_timepoints) or list of
+            2D np.ndarray of shape (n_channels, n_timepoints_i)
+            The data to make predictions for.
 
         Returns
         -------
@@ -175,7 +178,9 @@ class FreshPRINCEClassifier(BaseClassifier):
         return self._rotf.fit_predict_proba(X_t, y)
 
     def _fit_fp_shared(self, X, y):
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = max(x.shape[1] for x in X)
         self._n_jobs = check_n_jobs(self.n_jobs)
 
         self._rotf = RotationForestClassifier(
