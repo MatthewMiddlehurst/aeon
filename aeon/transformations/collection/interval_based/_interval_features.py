@@ -5,7 +5,8 @@ channel slices of a collection that the top-level ``fit`` has already validated.
 Calling a transformer feature's public ``fit``/``fit_transform``/``transform`` on
 every slice repeats that validation thousands of times per forest fit, so for aeon
 collection transformers these helpers call the private methods instead, which
-assume input already in the ``numpy3D`` inner type.
+assume input already in the ``numpy3D`` inner type, or ``np-list`` for intervals of
+unequal length.
 """
 
 __maintainer__ = []
@@ -16,6 +17,11 @@ import numpy as np
 from aeon.transformations.collection.base import BaseCollectionTransformer
 
 
+def _to_collection(X):
+    """Expand a 2D interval slice to ``numpy3D``, lists are already collections."""
+    return X if isinstance(X, list) else np.expand_dims(X, axis=1)
+
+
 def _fit_feature(feature, X, y=None, expand_fallback=True):
     """Fit a transformer feature on a single channel interval slice.
 
@@ -23,7 +29,7 @@ def _fit_feature(feature, X, y=None, expand_fallback=True):
     ----------
     feature : BaseTransformer
         The transformer feature to fit.
-    X : 2D np.ndarray of shape (n_cases, interval_length)
+    X : 2D np.ndarray of shape (n_cases, interval_length) or list of 2D np.ndarray
         A single channel interval slice, taken from input the top-level ``fit``
         has already validated.
     y : 1D np.ndarray or None, default=None
@@ -48,9 +54,9 @@ def _fit_feature(feature, X, y=None, expand_fallback=True):
     same for both.
     """
     if isinstance(feature, BaseCollectionTransformer):
-        return feature._fit(np.expand_dims(X, axis=1), y)
+        return feature._fit(_to_collection(X), y)
     if expand_fallback:
-        return feature.fit(np.expand_dims(X, axis=1), y)
+        return feature.fit(_to_collection(X), y)
     return feature.fit(X)
 
 
@@ -61,7 +67,7 @@ def _fit_transform_feature(feature, X, y=None, expand_fallback=True):
     ----------
     feature : BaseTransformer
         The transformer feature to fit and apply.
-    X : 2D np.ndarray of shape (n_cases, interval_length)
+    X : 2D np.ndarray of shape (n_cases, interval_length) or list of 2D np.ndarray
         A single channel interval slice, taken from input the top-level ``fit``
         has already validated.
     y : 1D np.ndarray or None, default=None
@@ -77,9 +83,9 @@ def _fit_transform_feature(feature, X, y=None, expand_fallback=True):
         The extracted features, in whatever shape the feature returns.
     """
     if isinstance(feature, BaseCollectionTransformer):
-        return feature._fit_transform(np.expand_dims(X, axis=1), y)
+        return feature._fit_transform(_to_collection(X), y)
     if expand_fallback:
-        return feature.fit_transform(np.expand_dims(X, axis=1), y)
+        return feature.fit_transform(_to_collection(X), y)
     return feature.fit_transform(X)
 
 
@@ -90,7 +96,7 @@ def _transform_feature(feature, X, expand_fallback=True):
     ----------
     feature : BaseTransformer
         The fitted transformer feature to apply.
-    X : 2D np.ndarray of shape (n_cases, interval_length)
+    X : 2D np.ndarray of shape (n_cases, interval_length) or list of 2D np.ndarray
         A single channel interval slice, taken from input the top-level
         ``transform`` has already validated.
     expand_fallback : bool, default=True
@@ -104,7 +110,7 @@ def _transform_feature(feature, X, expand_fallback=True):
         The extracted features, in whatever shape the feature returns.
     """
     if isinstance(feature, BaseCollectionTransformer):
-        return feature._transform(np.expand_dims(X, axis=1))
+        return feature._transform(_to_collection(X))
     if expand_fallback:
-        return feature.transform(np.expand_dims(X, axis=1))
+        return feature.transform(_to_collection(X))
     return feature.transform(X)
