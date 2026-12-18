@@ -211,6 +211,29 @@ def test_convert_X(internal_type, data):
             assert get_type(X2) == "np-list" if data != internal_type else internal_type
 
 
+@pytest.mark.parametrize("data", ["df-list", "pd-multiindex"])
+def test_convert_X_different_length_to_fit(data):
+    """Test the inner type is selected using X and not the data seen in fit."""
+    X_equal = EQUAL_LENGTH_UNIVARIATE_CLASSIFICATION[data]["train"][0]
+    X_unequal = UNEQUAL_LENGTH_UNIVARIATE_CLASSIFICATION[data]["train"][0]
+    tags = {
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
+    }
+
+    cls = MockClassifier()
+    cls.set_tags(**tags)
+    cls._preprocess_collection(X_equal)
+    X2 = cls._preprocess_collection(X_unequal, store_metadata=False)
+    assert get_type(X2) == "np-list"
+
+    cls = MockClassifier()
+    cls.set_tags(**tags)
+    cls._preprocess_collection(X_unequal)
+    X2 = cls._preprocess_collection(X_equal, store_metadata=False)
+    assert get_type(X2) == "numpy3D"
+
+
 @pytest.mark.parametrize("data", COLLECTIONS_DATA_TYPES)
 def test_preprocess_collection(data):
     """Test the functionality for preprocessing fit."""
