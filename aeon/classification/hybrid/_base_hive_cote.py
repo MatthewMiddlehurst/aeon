@@ -117,7 +117,7 @@ class _BaseHIVECOTE(BaseClassifier):
                 est.random_state = self.random_state
             if hasattr(est, "n_jobs"):
                 est.n_jobs = self._n_jobs
-            if hasattr(est, "verbose"):
+            if "verbose" in est.get_params(deep=False):
                 est.verbose = max(0, self.verbose - 2)
 
             if logging_enabled:
