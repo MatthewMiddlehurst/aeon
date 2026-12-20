@@ -101,7 +101,7 @@ comment_body = f"""
 {title_labels_str}
 {content_labels_str}
 
-The [Checks](https://github.com/aeon-toolkit/aeon/pull/{pr_number}/checks) tab will show the status of our automated tests. You can click on individual test runs in the tab or "Details" in the panel below to see more information if there is a failure.
+The [Checks](https://github.com/MatthewMiddlehurst/aeon/pull/{pr_number}/checks) tab will show the status of our automated tests. You can click on individual test runs in the tab or "Details" in the panel below to see more information if there is a failure.
 
 If our `pre-commit` code quality check fails, please run `pre-commit` locally and push the fixes to your PR branch.
 

@@ -28,25 +28,19 @@ jobs:
       - name: Install PyGithub
         run: pip install -Uq PyGithub
 
-      - name: Create app token
-        uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          app-id: ${{ vars.PR_APP_ID }}
-          private-key: ${{ secrets.PR_APP_KEY }}
 
       - name: Label pull request
         id: label-pr
         run: python .github/utilities/pr_labeler.py
         env:
           CONTEXT_GITHUB: ${{ toJson(github) }}
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Write pull request comment
         run: python .github/utilities/pr_open_commenter.py
         env:
           CONTEXT_GITHUB: ${{ toJson(github) }}
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           TITLE_LABELS: ${{ steps.label-pr.outputs.title-labels }}
           TITLE_LABELS_NEW: ${{ steps.label-pr.outputs.title-labels-new }}
           CONTENT_LABELS: ${{ steps.label-pr.outputs.content-labels }}
