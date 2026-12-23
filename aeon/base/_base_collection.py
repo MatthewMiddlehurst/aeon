@@ -274,18 +274,13 @@ class BaseCollectionEstimator(BaseAeonEstimator):
         if input_type in inner_type:
             return X
 
-        if len(self.metadata_) == 0:
-            metadata = self._get_X_metadata(X)
-        else:
-            metadata = self.metadata_
-
         # Convert X to X_inner_type if possible
         # If self can handle more than one internal type, resolve correct conversion
         # If unequal, choose data structure that can hold unequal
-        if metadata["unequal_length"]:
-            inner_type = resolve_unequal_length_inner_type(inner_type)
-        else:
+        if is_equal_length(X):
             inner_type = resolve_equal_length_inner_type(inner_type)
+        else:
+            inner_type = resolve_unequal_length_inner_type(inner_type)
 
         return convert_collection(X, inner_type)
 
