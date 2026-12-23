@@ -778,3 +778,15 @@ def test_interval_forest_unequal_length_tag(cls):
     for unsupported in [AutocorrelationFunctionTransformer(), FunctionTransformer()]:
         assert not cls(series_transformers=unsupported).get_tag(tag)
         assert not cls(series_transformers=[None, unsupported]).get_tag(tag)
+
+
+@pytest.mark.parametrize("cls", [IntervalForestClassifier, IntervalForestRegressor])
+@pytest.mark.parametrize("replace_nan", [None, "nan", 0])
+def test_interval_forest_unequal_length_replace_nan(cls, replace_nan):
+    """Test replace_nan is used for unequal length series when set by the user."""
+    X, y = make_example_3d_numpy(n_cases=10, n_timepoints=40, random_state=0)
+    X = [X[0][:, :5]] + list(X[1:])
+
+    est = cls(n_estimators=2, replace_nan=replace_nan, random_state=0)
+    features = np.hstack(est._fit_forest(X, y, save_transformed_data=True))
+    assert np.isnan(features[0]).any() == (replace_nan != 0)

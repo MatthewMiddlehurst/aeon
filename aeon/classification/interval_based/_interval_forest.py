@@ -115,9 +115,7 @@ class IntervalForestClassifier(BaseIntervalForest, BaseClassifier):
         estimator. int or float input will replace with the specified value, while
         "nan" will replace infinite values with NaNs. If None, do not replace NaNs.
 
-        Ignored if base_estimator is None and the series seen in fit are unequal
-        length, where "nan" is used. Intervals which cannot be extracted from shorter
-        series have NaN features.
+        Intervals which cannot be extracted from shorter series have NaN features.
     time_limit_in_minutes : int, default=0
         Time contract to limit build time in minutes, overriding n_estimators.
         Default of 0 means n_estimators are used.

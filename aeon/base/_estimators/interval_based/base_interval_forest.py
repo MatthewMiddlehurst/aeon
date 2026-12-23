@@ -137,9 +137,7 @@ class BaseIntervalForest(ABC):
         estimator. int or float input will replace with the specified value, while
         "nan" will replace infinite values with NaNs. If None, do not replace NaNs.
 
-        Ignored if base_estimator is None and the series seen in fit are unequal
-        length, where "nan" is used. Intervals which cannot be extracted from shorter
-        series have NaN features.
+        Intervals which cannot be extracted from shorter series have NaN features.
     time_limit_in_minutes : int, default=0
         Time contract to limit build time in minutes, overriding n_estimators.
         Default of 0 means n_estimators are used.
@@ -431,7 +429,8 @@ class BaseIntervalForest(ABC):
         self._base_estimator = self.base_estimator
         self._replace_nan = self.replace_nan
         if self.base_estimator is None:
-            if unequal_length:
+            # keep NaNs unless replace_nan is a parameter which can be set by the user
+            if unequal_length and "replace_nan" not in self.get_params(deep=False):
                 self._replace_nan = "nan"
 
             if is_classifier(self):
