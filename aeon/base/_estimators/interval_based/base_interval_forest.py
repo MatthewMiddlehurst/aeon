@@ -23,8 +23,13 @@ from aeon.transformations.collection.interval_based import (
     SupervisedIntervals,
 )
 from aeon.utils._parallel import _run_jobs
+from aeon.utils.numba.general import (
+    first_order_differences_2d,
+    first_order_differences_3d,
+)
 from aeon.utils.numba.stats import row_mean, row_slope, row_std
 from aeon.utils.validation import check_n_jobs
+from aeon.utils.validation.collection import is_equal_length
 
 
 class BaseIntervalForest(ABC):
@@ -44,6 +49,9 @@ class BaseIntervalForest(ABC):
         default, which scales poorly with the number of cases and can be orders of
         magnitude slower for larger datasets. Pass such an estimator explicitly to
         restore the old behaviour.
+
+        If None and the series seen in fit are unequal length, classification uses
+        ``ContinuousIntervalTree()`` instead.
     n_estimators : int, default=200
         Number of estimators to build for the ensemble.
     interval_selection_method : "random", "supervised" or "random-supervised",
@@ -128,6 +136,8 @@ class BaseIntervalForest(ABC):
         The value to replace NaNs and infinite values with before fitting the base
         estimator. int or float input will replace with the specified value, while
         "nan" will replace infinite values with NaNs. If None, do not replace NaNs.
+
+        Intervals which cannot be extracted from shorter series have NaN features.
     time_limit_in_minutes : int, default=0
         Time contract to limit build time in minutes, overriding n_estimators.
         Default of 0 means n_estimators are used.
@@ -158,7 +168,7 @@ class BaseIntervalForest(ABC):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, or of the longest series if unequal length.
     total_intervals_ : int
         Total number of intervals per tree from all representations.
     estimators_ : list of shape (n_estimators) of BaseEstimator
@@ -229,6 +239,20 @@ class BaseIntervalForest(ABC):
     # an interval_features transformer must contain one of these attribute names to
     # be able to skip transforming features in predict
     transformer_feature_skip = ["transform_features_", "_transform_features"]
+
+    def _supports_unequal_length(self):
+        transformers = self.series_transformers
+        if not isinstance(transformers, (list, tuple)):
+            transformers = [transformers]
+
+        return self.interval_selection_method == "random" and all(
+            t is None
+            or (
+                isinstance(t, BaseTransformer)
+                and t.get_tag("capability:unequal_length", raise_error=False)
+            )
+            for t in transformers
+        )
 
     def _fit(self, X, y):
         if getattr(self, "__unit_test_flag", False):
@@ -370,7 +394,13 @@ class BaseIntervalForest(ABC):
     def _fit_forest(self, X, y, save_transformed_data=False):
         rng = check_random_state(self.random_state)
 
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        unequal_length = not is_equal_length(X)
+        if isinstance(X, list) and not unequal_length:
+            X = np.asarray(X)
+
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = _max_n_timepoints(X)
         self._n_jobs = check_n_jobs(self.n_jobs)
 
         verbose_name = type(self).__name__
@@ -397,9 +427,18 @@ class BaseIntervalForest(ABC):
             )
 
         self._base_estimator = self.base_estimator
+        self._replace_nan = self.replace_nan
         if self.base_estimator is None:
+            # keep NaNs unless replace_nan is a parameter which can be set by the user
+            if unequal_length and "replace_nan" not in self.get_params(deep=False):
+                self._replace_nan = "nan"
+
             if is_classifier(self):
-                self._base_estimator = DecisionTreeClassifier(criterion="entropy")
+                self._base_estimator = (
+                    ContinuousIntervalTree()
+                    if unequal_length
+                    else DecisionTreeClassifier(criterion="entropy")
+                )
             elif is_regressor(self):
                 self._base_estimator = DecisionTreeRegressor(criterion="squared_error")
             else:
@@ -446,6 +485,8 @@ class BaseIntervalForest(ABC):
                 f"Invalid series_transformers input. Found {self.series_transformers}"
             )
 
+        series_lengths = [_max_n_timepoints(t) for t in Xt]
+
         # if only a single n_intervals value is passed it must be an int or str
         if isinstance(self.n_intervals, (int, str)):
             n_intervals = [[self.n_intervals]] * len(Xt)
@@ -487,7 +528,7 @@ class BaseIntervalForest(ABC):
         # add together the number of intervals for each series_transformer
         # str input must be one of a set valid options
         self._n_intervals = [0] * len(Xt)
-        for i, series in enumerate(Xt):
+        for i in range(len(Xt)):
             for method in n_intervals[i]:
                 if isinstance(method, int):
                     self._n_intervals[i] += method
@@ -495,12 +536,13 @@ class BaseIntervalForest(ABC):
                     # sqrt of series length
                     if method.lower() == "sqrt":
                         self._n_intervals[i] += int(
-                            np.sqrt(series.shape[2]) * np.sqrt(series.shape[1])
+                            np.sqrt(series_lengths[i]) * np.sqrt(Xt[i][0].shape[0])
                         )
                     # sqrt of series length divided by the number of series_transformers
                     elif method.lower() == "sqrt-div":
                         self._n_intervals[i] += int(
-                            (np.sqrt(series.shape[2]) * np.sqrt(series.shape[1]))
+                            np.sqrt(series_lengths[i])
+                            * np.sqrt(Xt[i][0].shape[0])
                             / len(Xt)
                         )
                     else:
@@ -526,7 +568,7 @@ class BaseIntervalForest(ABC):
             and self.min_interval_length <= 1
         ):
             self._min_interval_length = [
-                int(self.min_interval_length * t.shape[2]) for t in Xt
+                int(self.min_interval_length * n) for n in series_lengths
             ]
         # if the input is a list, it must be the same length as the number of
         # series_transformers
@@ -541,7 +583,7 @@ class BaseIntervalForest(ABC):
             self._min_interval_length = []
             for i, length in enumerate(self.min_interval_length):
                 if isinstance(length, float) and length <= 1:
-                    self._min_interval_length.append(int(length * Xt[i].shape[2]))
+                    self._min_interval_length.append(int(length * series_lengths[i]))
                 elif isinstance(length, int):
                     self._min_interval_length.append(length)
                 else:
@@ -557,8 +599,8 @@ class BaseIntervalForest(ABC):
 
         # min_interval_length cannot be less than 3 or greater than the series length
         for i, n in enumerate(self._min_interval_length):
-            if n > Xt[i].shape[2]:
-                self._min_interval_length[i] = Xt[i].shape[2]
+            if n > series_lengths[i]:
+                self._min_interval_length[i] = series_lengths[i]
             elif n < 3:
                 self._min_interval_length[i] = 3
 
@@ -575,7 +617,7 @@ class BaseIntervalForest(ABC):
             and self.max_interval_length <= 1
         ):
             self._max_interval_length = [
-                int(self.max_interval_length * t.shape[2]) for t in Xt
+                int(self.max_interval_length * n) for n in series_lengths
             ]
         # if the input is a list, it must be the same length as the number of
         # series_transformers
@@ -590,7 +632,7 @@ class BaseIntervalForest(ABC):
             self._max_interval_length = []
             for i, length in enumerate(self.max_interval_length):
                 if isinstance(length, float) and length <= 1:
-                    self._max_interval_length.append(int(length * Xt[i].shape[2]))
+                    self._max_interval_length.append(int(length * series_lengths[i]))
                 elif isinstance(length, int):
                     self._max_interval_length.append(length)
                 else:
@@ -609,8 +651,8 @@ class BaseIntervalForest(ABC):
         for i, n in enumerate(self._max_interval_length):
             if n < self._min_interval_length[i]:
                 self._max_interval_length[i] = self._min_interval_length[i]
-            elif n > Xt[i].shape[2]:
-                self._max_interval_length[i] = Xt[i].shape[2]
+            elif n > series_lengths[i]:
+                self._max_interval_length[i] = series_lengths[i]
 
         # we store whether each series_transformer contains a transformer and/or
         # function in its interval_features
@@ -1153,17 +1195,17 @@ class BaseIntervalForest(ABC):
         # concatenate once rather than growing the array with a copy per transform
         interval_features = np.hstack(interval_feature_parts)
 
-        if isinstance(self.replace_nan, str) and self.replace_nan.lower() == "nan":
+        if isinstance(self._replace_nan, str) and self._replace_nan.lower() == "nan":
             interval_features = np.nan_to_num(
                 interval_features, False, np.nan, np.nan, np.nan
             )
-        elif isinstance(self.replace_nan, (int, float)):
+        elif isinstance(self._replace_nan, (int, float)):
             interval_features = np.nan_to_num(
                 interval_features,
                 False,
-                self.replace_nan,
-                self.replace_nan,
-                self.replace_nan,
+                self._replace_nan,
+                self._replace_nan,
+                self._replace_nan,
             )
 
         # clone and fit the base estimator using the transformed data
@@ -1208,6 +1250,9 @@ class BaseIntervalForest(ABC):
         ]
 
     def _predict_setup(self, X):
+        if isinstance(X, list) and is_equal_length(X):
+            X = np.asarray(X)
+
         Xt = []
         for transformer in self._series_transformers:
             if transformer is None:
@@ -1222,17 +1267,17 @@ class BaseIntervalForest(ABC):
             [intervals[r].transform(Xt[r]) for r in range(len(Xt))]
         )
 
-        if isinstance(self.replace_nan, str) and self.replace_nan.lower() == "nan":
+        if isinstance(self._replace_nan, str) and self._replace_nan.lower() == "nan":
             interval_features = np.nan_to_num(
                 interval_features, False, np.nan, np.nan, np.nan
             )
-        elif isinstance(self.replace_nan, (int, float)):
+        elif isinstance(self._replace_nan, (int, float)):
             interval_features = np.nan_to_num(
                 interval_features,
                 False,
-                self.replace_nan,
-                self.replace_nan,
-                self.replace_nan,
+                self._replace_nan,
+                self._replace_nan,
+                self._replace_nan,
             )
 
         if predict_proba:
@@ -1446,6 +1491,16 @@ class BaseIntervalForest(ABC):
             names, values = zip(*sorted(zip(names, values)))
 
             return list(names), list(values)
+
+
+def _first_order_differences(X):
+    if isinstance(X, np.ndarray):
+        return first_order_differences_3d(X)
+    return [first_order_differences_2d(x) for x in X]
+
+
+def _max_n_timepoints(X):
+    return X.shape[2] if isinstance(X, np.ndarray) else max(x.shape[1] for x in X)
 
 
 def _is_transformer(obj):

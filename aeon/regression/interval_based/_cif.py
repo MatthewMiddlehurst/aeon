@@ -29,6 +29,9 @@ class CanonicalIntervalForestRegressor(BaseIntervalForest, BaseRegressor):
         - Build a decision tree on new data set
     ensemble the trees with averaged label estimates
 
+    Unequal length series are supported using the approach described in [2]_, see
+    ``RandomIntervals`` for how intervals are extracted.
+
     Parameters
     ----------
     base_estimator : BaseEstimator or None, default=None
@@ -108,7 +111,8 @@ class CanonicalIntervalForestRegressor(BaseIntervalForest, BaseRegressor):
     n_channels_ : int
         The number of channels per case in the training set.
     n_timepoints_ : int
-        The length of each series in the training set.
+        The length of each series in the training set, or of the longest series if
+        unequal length.
     total_intervals_ : int
         Total number of intervals per tree from all representations.
     estimators_ : list of shape (n_estimators) of BaseEstimator
@@ -126,6 +130,9 @@ class CanonicalIntervalForestRegressor(BaseIntervalForest, BaseRegressor):
     .. [1] Matthew Middlehurst and James Large and Anthony Bagnall. "The Canonical
        Interval Forest (CIF) Classifier for Time Series Classification."
        IEEE International Conference on Big Data 2020
+    .. [2] Matthew Middlehurst and Anthony Bagnall. "Classifying unequal length time
+       series with HIVE-COTE 2.0." 11th International Conference on Big Data Analytics
+       (ICBDA), 2026. DOI: 10.1109/ICBDA69616.2026.11762848
 
     Examples
     --------
@@ -147,6 +154,8 @@ class CanonicalIntervalForestRegressor(BaseIntervalForest, BaseRegressor):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "interval",
     }
 

@@ -5,15 +5,23 @@ import pytest
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from aeon.base._base import _clone_estimator
+from aeon.classification.interval_based import DrCIFClassifier
 from aeon.classification.interval_based._interval_forest import IntervalForestClassifier
 from aeon.classification.sklearn import ContinuousIntervalTree
 from aeon.datasets import load_italy_power_demand
+from aeon.regression.interval_based import DrCIFRegressor
 from aeon.regression.interval_based._interval_forest import IntervalForestRegressor
-from aeon.testing.data_generation import make_example_3d_numpy
-from aeon.transformations.collection import AutocorrelationFunctionTransformer
+from aeon.testing.data_generation import (
+    make_example_3d_numpy,
+    make_example_3d_numpy_list,
+)
+from aeon.transformations.collection import (
+    AutocorrelationFunctionTransformer,
+    PeriodogramTransformer,
+)
 from aeon.transformations.collection.feature_based import Catch22, SevenNumberSummary
 from aeon.utils.numba.stats import row_mean, row_numba_min, row_std
 
@@ -22,9 +30,12 @@ from aeon.utils.numba.stats import row_mean, row_numba_min, row_std
     "base_estimator",
     [DecisionTreeClassifier(), ContinuousIntervalTree()],
 )
-def test_interval_forest_feature_skipping(base_estimator):
+@pytest.mark.parametrize(
+    "data_func", [make_example_3d_numpy, make_example_3d_numpy_list]
+)
+def test_interval_forest_feature_skipping(base_estimator, data_func):
     """Test BaseIntervalForest feature skipping with different base estimators."""
-    X, y = make_example_3d_numpy(random_state=0)
+    X, y = data_func(random_state=0)
 
     est = IntervalForestClassifier(
         base_estimator=base_estimator,
@@ -718,3 +729,64 @@ def test_temporal_importance_curves_errors():
     est.fit(X, y_cls)
     with pytest.raises(ValueError, match="base_estimator for temporal importance"):
         est.temporal_importance_curves()
+
+
+@pytest.mark.parametrize(
+    ("cls", "default_estimator", "unequal_estimator"),
+    [
+        (DrCIFClassifier, DecisionTreeClassifier, ContinuousIntervalTree),
+        (DrCIFRegressor, DecisionTreeRegressor, DecisionTreeRegressor),
+    ],
+)
+def test_unequal_length_default_estimator(cls, default_estimator, unequal_estimator):
+    """Test the default estimator and NaN handling depend on the fit data."""
+    params = {"n_estimators": 2, "n_intervals": 2, "att_subsample_size": 2}
+    X, y = make_example_3d_numpy(n_cases=10, n_timepoints=20, random_state=0)
+    X_unequal, y_unequal = make_example_3d_numpy_list(
+        n_cases=10, min_n_timepoints=4, max_n_timepoints=30, random_state=0
+    )
+
+    est = cls(**params, random_state=0).fit(X, y)
+    assert all(isinstance(tree, default_estimator) for tree in est.estimators_)
+    assert est._replace_nan == 0
+    # series both shorter and longer than the fit data
+    assert len(est.predict(X_unequal)) == 10
+
+    est = cls(**params, random_state=0).fit(X_unequal, y_unequal)
+    assert all(isinstance(tree, unequal_estimator) for tree in est.estimators_)
+    assert est._replace_nan == "nan"
+    assert est.base_estimator is None
+    assert est.replace_nan == 0
+
+    est = cls(base_estimator=default_estimator(), **params, random_state=0)
+    est.fit(X_unequal, y_unequal)
+    assert all(isinstance(tree, default_estimator) for tree in est.estimators_)
+    assert est._replace_nan == 0
+
+
+@pytest.mark.parametrize("cls", [IntervalForestClassifier, IntervalForestRegressor])
+def test_interval_forest_unequal_length_tag(cls):
+    """Test unequal length support depends on the parameters used."""
+    tag = "capability:unequal_length"
+    periodogram = PeriodogramTransformer()
+
+    assert cls().get_tag(tag)
+    assert cls(series_transformers=periodogram).get_tag(tag)
+    assert cls(series_transformers=[None, periodogram]).get_tag(tag)
+
+    assert not cls(interval_selection_method="supervised").get_tag(tag)
+    for unsupported in [AutocorrelationFunctionTransformer(), FunctionTransformer()]:
+        assert not cls(series_transformers=unsupported).get_tag(tag)
+        assert not cls(series_transformers=[None, unsupported]).get_tag(tag)
+
+
+@pytest.mark.parametrize("cls", [IntervalForestClassifier, IntervalForestRegressor])
+@pytest.mark.parametrize("replace_nan", [None, "nan", 0])
+def test_interval_forest_unequal_length_replace_nan(cls, replace_nan):
+    """Test replace_nan is used for unequal length series when set by the user."""
+    X, y = make_example_3d_numpy(n_cases=10, n_timepoints=40, random_state=0)
+    X = [X[0][:, :5]] + list(X[1:])
+
+    est = cls(n_estimators=2, replace_nan=replace_nan, random_state=0)
+    features = np.hstack(est._fit_forest(X, y, save_transformed_data=True))
+    assert np.isnan(features[0]).any() == (replace_nan != 0)

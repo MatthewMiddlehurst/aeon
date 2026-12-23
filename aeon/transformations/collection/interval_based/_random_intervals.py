@@ -29,6 +29,7 @@ from aeon.utils.numba.stats import (
     row_std,
 )
 from aeon.utils.validation import check_n_jobs
+from aeon.utils.validation.collection import is_equal_length
 
 
 class RandomIntervals(BaseCollectionTransformer):
@@ -44,6 +45,16 @@ class RandomIntervals(BaseCollectionTransformer):
     The output type is a 2D numpy array where rows are input cases and columns are
     the concatenated interval features.
 
+    For unequal length series, interval positions are selected using the length of the
+    longest series seen in fit. Each interval randomly uses one of two approaches to
+    handle differing lengths, as described in [1]_:
+        - Scale the interval start and end by the length of each series.
+        - Use the same start and end for all series. Series which end inside the
+          interval are padded with low amplitude noise.
+    Features are NaN for series where the scaled interval is shorter than
+    min_interval_length, or which end before the start of the unscaled interval.
+    Intervals are always unscaled if the series seen in fit are equal length.
+
     Parameters
     ----------
     n_intervals : int, default=100,
@@ -57,6 +68,8 @@ class RandomIntervals(BaseCollectionTransformer):
             of said transformers and functions, default=None
         Transformers and functions used to extract features from selected intervals.
         If None, defaults to [mean, median, min, max, std, 25% quantile, 75% quantile]
+        Transformers must support unequal length series for the RandomIntervals to
+        support them.
     dilation : int, list or None, default=None
         Add dilation to extracted intervals. No dilation is added if None or 1. If a
         list of ints, a random dilation value is selected from the list for each
@@ -85,7 +98,7 @@ class RandomIntervals(BaseCollectionTransformer):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, or of the longest series if unequal length.
     n_intervals_ : int
         The number of intervals extracted after pruning identical intervals.
     intervals_ : list of tuples
@@ -97,6 +110,12 @@ class RandomIntervals(BaseCollectionTransformer):
     See Also
     --------
     SupervisedIntervals
+
+    References
+    ----------
+    .. [1] Matthew Middlehurst and Anthony Bagnall. "Classifying unequal length time
+       series with HIVE-COTE 2.0." 11th International Conference on Big Data Analytics
+       (ICBDA), 2026. DOI: 10.1109/ICBDA69616.2026.11762848
 
     Examples
     --------
@@ -117,6 +136,8 @@ class RandomIntervals(BaseCollectionTransformer):
         "output_data_type": "Tabular",
         "capability:multivariate": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "fit_is_empty": False,
         "algorithm_type": "interval",
     }
@@ -143,6 +164,14 @@ class RandomIntervals(BaseCollectionTransformer):
 
         super().__init__()
 
+        features = features if isinstance(features, list) else [features]
+        if any(
+            isinstance(f, BaseTransformer)
+            and not f.get_tag("capability:unequal_length", raise_error=False)
+            for f in features
+        ):
+            self.set_tags(**{"capability:unequal_length": False})
+
     transformer_feature_skip = ["transform_features_", "_transform_features"]
 
     def _fit_transform(self, X, y=None):
@@ -168,6 +197,7 @@ class RandomIntervals(BaseCollectionTransformer):
 
         (
             intervals,
+            modes,
             transformed_intervals,
         ) = zip(*fit)
 
@@ -180,10 +210,12 @@ class RandomIntervals(BaseCollectionTransformer):
                 interval[0][1],
                 interval[0][2],
                 interval[0][4],
+                modes[i][0],
             )
             if new_interval not in current:
                 current.append(new_interval)
                 self.intervals_.extend(interval)
+                self._interval_modes.extend([modes[i]] * len(interval))
                 self.n_intervals_ += 1
                 kept_parts.append(transformed_intervals[i])
 
@@ -210,21 +242,26 @@ class RandomIntervals(BaseCollectionTransformer):
 
         (
             intervals,
+            modes,
             _,
         ) = zip(*fit)
 
         current = []
         self.n_intervals_ = 0
-        for i in intervals:
-            interval = (i[0][0], i[0][1], i[0][2], i[0][4])
+        for i, mode in zip(intervals, modes):
+            interval = (i[0][0], i[0][1], i[0][2], i[0][4], mode[0])
             if interval not in current:
                 current.append(interval)
                 self.intervals_.extend(i)
+                self._interval_modes.extend([mode] * len(i))
                 self.n_intervals_ += 1
 
         return self
 
     def _transform(self, X, y=None):
+        if isinstance(X, list) and is_equal_length(X):
+            X = np.asarray(X)
+
         if self._transform_features is None:
             transform_features = [None] * len(self.intervals_)
         else:
@@ -261,9 +298,19 @@ class RandomIntervals(BaseCollectionTransformer):
 
     def _fit_setup(self, X):
         self.intervals_ = []
+        # whether each interval is scaled to the series length and its padding seed
+        self._interval_modes = []
         self._transform_features = None
 
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        self._unequal_length = not is_equal_length(X)
+        if isinstance(X, list) and not self._unequal_length:
+            X = np.asarray(X)
+
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = (
+            max(x.shape[1] for x in X) if self._unequal_length else X.shape[2]
+        )
         self._n_jobs = check_n_jobs(self.n_jobs)
 
         self._min_interval_length = self.min_interval_length
@@ -361,8 +408,14 @@ class RandomIntervals(BaseCollectionTransformer):
         while interval_length / dilation < self._min_interval_length:
             dilation -= 1
 
+        scale = self._unequal_length and rng.random() < 0.5
+
         Xt_parts = [] if transform else None
         intervals = []
+
+        interval, valid = self._extract_interval(
+            X, interval_start, interval_end, dim, dilation, scale, seed
+        )
 
         for feature in self._features:
             if isinstance(feature, BaseTransformer):
@@ -370,7 +423,6 @@ class RandomIntervals(BaseCollectionTransformer):
                 # already in the numpy3D inner type once expanded; the helpers
                 # skip the redundant per-slice checks for collection
                 # transformers.
-                interval = X[:, dim, interval_start:interval_end:dilation]
                 if transform:
                     feature = _clone_estimator(
                         feature,
@@ -382,14 +434,12 @@ class RandomIntervals(BaseCollectionTransformer):
                     if t.ndim == 3 and t.shape[1] == 1:
                         t = t.reshape((t.shape[0], t.shape[2]))
 
-                    Xt_parts.append(t)
+                    Xt_parts.append(_mask_invalid(t, valid))
                 else:
                     _fit_feature(feature, interval, y)
             elif transform:
-                t = np.asarray(
-                    feature(X[:, dim, interval_start:interval_end:dilation])
-                ).reshape(-1, 1)
-                Xt_parts.append(t)
+                t = _apply_function(feature, interval)
+                Xt_parts.append(_mask_invalid(t, valid))
 
             intervals.append((interval_start, interval_end, dim, feature, dilation))
 
@@ -398,10 +448,49 @@ class RandomIntervals(BaseCollectionTransformer):
         if transform:
             Xt = np.hstack(Xt_parts) if Xt_parts else np.empty((self.n_cases_, 0))
 
-        return intervals, Xt
+        return intervals, (scale, seed), Xt
+
+    def _extract_interval(self, X, start, end, dim, dilation, scale, seed):
+        """Extract an interval from each series.
+
+        Returns a 2D array if the extracted interval is the same length for all series,
+        else a list of 2D arrays with a single channel. The second output is a mask of
+        the series the interval could be extracted from, or None if this is all series.
+        """
+        if isinstance(X, np.ndarray) and X.shape[2] == self.n_timepoints_:
+            return X[:, dim, start:end:dilation], None
+
+        # All series share the noise, so the output for a series does not depend on the
+        # others in X.
+        noise = check_random_state(seed).uniform(
+            0, 0.001, size=len(range(start, end, dilation))
+        )
+        if X[0].dtype == np.float32:
+            noise = noise.astype(np.float32)
+
+        if scale:
+            interval = []
+            for x in X:
+                ratio = x.shape[1] / self.n_timepoints_
+                s, e = round(start * ratio), round(end * ratio)
+                interval.append(x[dim : dim + 1, s:e:dilation])
+            valid = np.array(
+                [i.shape[1] >= self._min_interval_length for i in interval]
+            )
+            # placeholder for series without an interval, the output is set to NaN
+            interval = [i if v else noise[np.newaxis] for i, v in zip(interval, valid)]
+        else:
+            interval = np.tile(noise, (len(X), 1))
+            for i, x in enumerate(X):
+                values = x[dim, start:end:dilation]
+                interval[i, : len(values)] = values
+            valid = np.array([x.shape[1] > start for x in X])
+
+        return interval, valid
 
     def _transform_interval(self, X, idx, keep_transform):
         interval_start, interval_end, dim, feature, dilation = self.intervals_[idx]
+        scale, seed = self._interval_modes[idx]
 
         if keep_transform is not None:
             if isinstance(feature, BaseTransformer):
@@ -410,22 +499,22 @@ class RandomIntervals(BaseCollectionTransformer):
                         setattr(feature, n, keep_transform)
                         break
             elif not keep_transform:
-                return np.zeros((X.shape[0], 1))
+                return np.zeros((len(X), 1))
+
+        interval, valid = self._extract_interval(
+            X, interval_start, interval_end, dim, dilation, scale, seed
+        )
 
         if isinstance(feature, BaseTransformer):
             # See _generate_interval: private path skips redundant per-slice checks.
-            Xt = _transform_feature(
-                feature, X[:, dim, interval_start:interval_end:dilation]
-            )
+            Xt = _transform_feature(feature, interval)
 
             if Xt.ndim == 3:
                 Xt = Xt.reshape((Xt.shape[0], Xt.shape[2]))
         else:
-            Xt = np.asarray(
-                feature(X[:, dim, interval_start:interval_end:dilation])
-            ).reshape(-1, 1)
+            Xt = _apply_function(feature, interval)
 
-        return Xt
+        return _mask_invalid(Xt, valid)
 
     def set_features_to_transform(self, arr, raise_error=True):
         """Set transform_features to the given array.
@@ -506,3 +595,19 @@ class RandomIntervals(BaseCollectionTransformer):
             return {"n_intervals": 3}
         else:
             return {"n_intervals": 2}
+
+
+def _apply_function(feature, interval):
+    """Apply a function taking a 2D array to an interval of any output type."""
+    if isinstance(interval, list):
+        Xt = np.array([feature(i)[0] for i in interval])
+    else:
+        Xt = np.asarray(feature(interval))
+    return Xt.reshape(-1, 1)
+
+
+def _mask_invalid(Xt, valid):
+    """Set features to NaN for series which the interval was not extracted from."""
+    if valid is None or valid.all():
+        return Xt
+    return np.where(valid[:, np.newaxis], Xt, np.nan)

@@ -3,7 +3,11 @@
 import numpy as np
 import pytest
 
-from aeon.testing.data_generation import make_example_3d_numpy
+from aeon.testing.data_generation import (
+    make_example_3d_numpy,
+    make_example_3d_numpy_list,
+)
+from aeon.transformations.collection import AutocorrelationFunctionTransformer
 from aeon.transformations.collection.feature_based import Catch22, SevenNumberSummary
 from aeon.transformations.collection.interval_based import (
     RandomIntervals,
@@ -102,3 +106,93 @@ def test_supervised_intervals_preserves_float_precision(dtype, normalise_for_sea
     assert Xt_fit_transform.dtype == expected_dtype
     rtol = 1e-6 if dtype == "float32" else 1e-12
     np.testing.assert_allclose(Xt, Xt_fit_transform, rtol=rtol, atol=0)
+
+
+@pytest.mark.parametrize("dilation", [None, 2])
+def test_random_intervals_unequal_length(dilation):
+    """Test intervals which do not fit in a series are NaN in both transforms."""
+    X, y = make_example_3d_numpy_list(
+        n_cases=10,
+        n_channels=2,
+        min_n_timepoints=20,
+        max_n_timepoints=30,
+        random_state=0,
+    )
+    X[0] = X[0][:, :5]
+
+    rit = RandomIntervals(
+        n_intervals=20,
+        features=[SevenNumberSummary(), row_mean],
+        dilation=dilation,
+        random_state=0,
+    )
+    X_t = rit.fit_transform(X, y)
+    n_timepoints = max(x.shape[1] for x in X)
+
+    assert rit.n_timepoints_ == n_timepoints
+    assert {scale for scale, _ in rit._interval_modes} == {True, False}
+
+    n_missing = {True: 0, False: 0}
+    col = 0
+    for interval, (scale, _) in zip(rit.intervals_, rit._interval_modes):
+        start, end, channel, feature, step = interval
+        n_features = 1 if feature is row_mean else 7
+        for i, x in enumerate(X):
+            if scale:
+                ratio = x.shape[1] / n_timepoints
+                values = x[channel, round(start * ratio) : round(end * ratio) : step]
+                missing = len(values) < 3
+            else:
+                values = x[channel, start:end:step]
+                missing = len(values) == 0
+
+            features = X_t[i, col : col + n_features]
+            if missing:
+                assert np.isnan(features).all()
+                n_missing[scale] += 1
+            else:
+                assert not np.isnan(features).any()
+                # padded intervals are not directly comparable
+                if feature is row_mean and (scale or x.shape[1] >= end):
+                    np.testing.assert_allclose(features, values.mean())
+        col += n_features
+
+    assert n_missing[True] > 0 and n_missing[False] > 0
+
+    np.testing.assert_array_equal(X_t, rit.transform(X))
+    np.testing.assert_array_equal(X_t, rit.fit(X, y).transform(X))
+    # the features for a series should not depend on the rest of the collection
+    np.testing.assert_allclose(X_t, np.vstack([rit.transform([x]) for x in X]))
+
+
+def test_random_intervals_fit_equal_transform_unequal():
+    """Test shorter and longer series are transformed after an equal length fit."""
+    X, y = make_example_3d_numpy(n_cases=10, n_timepoints=20, random_state=0)
+    rit = RandomIntervals(
+        n_intervals=10, features=[SevenNumberSummary(), row_mean], random_state=0
+    )
+    X_t = rit.fit_transform(X, y)
+    starts = np.repeat(
+        [interval[0] for interval in rit.intervals_], [7, 1] * rit.n_intervals_
+    )
+
+    longer = np.concatenate([X[0], X[1]], axis=1)
+    X_t2 = rit.transform([X[0], longer, X[0][:, :8]])
+
+    np.testing.assert_allclose(X_t2[:2], X_t[[0, 0]])
+    np.testing.assert_array_equal(np.isnan(X_t2[2]), starts >= 8)
+    assert 0 < np.isnan(X_t2[2]).sum() < len(starts)
+
+    # equal length collections which differ in length from the fit data
+    np.testing.assert_allclose(rit.transform(longer[np.newaxis]), X_t[:1])
+    np.testing.assert_array_equal(rit.transform(X[:1, :, :8])[0], X_t2[2])
+
+
+def test_random_intervals_unequal_length_transformer_support():
+    """Test unequal length is only supported if all transformer features do."""
+    X, y = make_example_3d_numpy_list(n_cases=5, random_state=0)
+
+    rit = RandomIntervals(features=[row_mean, AutocorrelationFunctionTransformer()])
+    assert not rit.get_tag("capability:unequal_length")
+    with pytest.raises(ValueError, match="cannot handle these characteristics"):
+        rit.fit(X, y)

@@ -11,11 +11,13 @@ import numpy as np
 from sklearn.preprocessing import FunctionTransformer
 
 from aeon.base._estimators.interval_based import BaseIntervalForest
+from aeon.base._estimators.interval_based.base_interval_forest import (
+    _first_order_differences,
+)
 from aeon.classification.base import BaseClassifier
 from aeon.classification.sklearn._continuous_interval_tree import ContinuousIntervalTree
 from aeon.transformations.collection import PeriodogramTransformer
 from aeon.transformations.collection.feature_based._catch22 import Catch22
-from aeon.utils.numba.general import first_order_differences_3d
 from aeon.utils.numba.stats import (
     row_iqr,
     row_mean,
@@ -46,11 +48,15 @@ class DrCIFClassifier(BaseIntervalForest, BaseClassifier):
         - Build a decision tree on new data set
     Ensemble the trees with averaged probability estimates
 
+    Unequal length series are supported using the approach described in [2]_, see
+    ``RandomIntervals`` for how intervals are extracted.
+
     Parameters
     ----------
     base_estimator : BaseEstimator or None, default=None
         scikit-learn BaseEstimator used to build the interval ensemble. If None, use a
-        simple decision tree.
+        simple decision tree, or ``ContinuousIntervalTree()`` if the series seen in fit
+        are unequal length.
     n_estimators : int, default=200
         Number of estimators to build for the ensemble.
     n_intervals : int, str, list or tuple, default="sqrt"
@@ -131,7 +137,8 @@ class DrCIFClassifier(BaseIntervalForest, BaseClassifier):
     n_channels_ : int
         The number of channels per case in the training set.
     n_timepoints_ : int
-        The length of each series in the training set.
+        The length of each series in the training set, or of the longest series if
+        unequal length.
     n_classes_ : int
         Number of classes. Extracted from the data.
     classes_ : ndarray of shape (n_classes_)
@@ -159,6 +166,9 @@ class DrCIFClassifier(BaseIntervalForest, BaseClassifier):
     .. [1] Middlehurst, Matthew, James Large, Michael Flynn, Jason Lines, Aaron Bostrom,
        and Anthony Bagnall. "HIVE-COTE 2.0: a new meta ensemble for time series
        classification." arXiv preprint arXiv:2104.07551 (2021).
+    .. [2] Matthew Middlehurst and Anthony Bagnall. "Classifying unequal length time
+       series with HIVE-COTE 2.0." 11th International Conference on Big Data Analytics
+       (ICBDA), 2026. DOI: 10.1109/ICBDA69616.2026.11762848
 
     Examples
     --------
@@ -178,6 +188,8 @@ class DrCIFClassifier(BaseIntervalForest, BaseClassifier):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
+        "X_inner_type": ["np-list", "numpy3D"],
         "algorithm_type": "interval",
     }
 
@@ -203,7 +215,7 @@ class DrCIFClassifier(BaseIntervalForest, BaseClassifier):
 
         series_transformers = [
             None,
-            FunctionTransformer(func=first_order_differences_3d, validate=False),
+            FunctionTransformer(func=_first_order_differences, validate=False),
             PeriodogramTransformer(),
         ]
 
