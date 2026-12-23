@@ -25,6 +25,7 @@ from aeon.transformations.collection.convolution_based import (
 )
 from aeon.utils._parallel import _run_jobs
 from aeon.utils.validation import check_n_jobs
+from aeon.utils.validation.collection import is_equal_length
 
 
 def _get_oob_indices(subsample, n_cases):
@@ -64,6 +65,30 @@ def _fit_ridge_classifier(X, y, class_weight):
     binary.best_score_ = float(accuracies[best])
     binary.alpha_ = _ALPHAS[best]
     return binary
+
+
+class _RandomLengthRocket(Rocket):
+    """Rocket bounding dilation by a random training case's length.
+
+    Members of an ensemble fit to unequal length series then cover a range of
+    maximum dilations.
+    """
+
+    def _get_dilation_length(self, X):
+        if is_equal_length(X):
+            return X[0].shape[1]
+        rng = check_random_state(self._random_state)
+        return X[rng.randint(len(X))].shape[1]
+
+
+def _normalise(X):
+    """Normalise each series and cast to float32, the precision Rocket uses."""
+    if is_equal_length(X):
+        X = np.asarray(X)
+    X = Normalizer().fit_transform(X)
+    if isinstance(X, list):
+        return [x.astype(np.float32, copy=False) for x in X]
+    return X.astype(np.float32, copy=False)
 
 
 def _transform_with(rocket, X, pre_normalised):
@@ -124,6 +149,7 @@ class Arsenal(BaseClassifier):
     rocket_transform : str, default="rocket"
         The type of Rocket transformer to use.
         Valid inputs = ["rocket","minirocket","multirocket"].
+        Only "rocket" supports unequal length series.
     max_dilations_per_kernel : int, default=32
         MiniRocket and MultiRocket only. The maximum number of dilations per kernel.
     n_features_per_kernel : int, default=4
@@ -162,7 +188,7 @@ class Arsenal(BaseClassifier):
     n_channels_ : int
         The number of channels per case.
     n_timepoints_ : int
-        The length of each series.
+        The length of each series, or of the longest if they are unequal length.
     classes_ : list
         The classes labels.
     estimators_ : list of shape (n_estimators) of BaseEstimator
@@ -209,7 +235,9 @@ class Arsenal(BaseClassifier):
         "capability:train_estimate": True,
         "capability:contractable": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
         "algorithm_type": "convolution",
+        "X_inner_type": ["np-list", "numpy3D"],
     }
 
     def __init__(
@@ -249,12 +277,17 @@ class Arsenal(BaseClassifier):
 
         super().__init__()
 
+        if rocket_transform != "rocket":
+            self.set_tags(
+                **{"capability:unequal_length": False, "X_inner_type": "numpy3D"}
+            )
+
     def _fit(self, X, y):
         """Fit Arsenal to training data.
 
         Parameters
         ----------
-        X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints]
+        X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints] or list
             The training data.
         y : array-like, shape = [n_cases]
             The class labels.
@@ -278,7 +311,7 @@ class Arsenal(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints]
+        X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints] or list
             The data to make predictions for.
 
         Returns
@@ -299,7 +332,7 @@ class Arsenal(BaseClassifier):
 
         Parameters
         ----------
-        X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints]
+        X : 3D np.ndarray of shape = [n_cases, n_channels, n_timepoints] or list
             The data to make predict probabilities for.
 
         Returns
@@ -308,7 +341,7 @@ class Arsenal(BaseClassifier):
             Predicted probabilities using the ordering in classes_.
         """
         if self.rocket_transform == "rocket":
-            X = Normalizer().fit_transform(X).astype(np.float32, copy=False)
+            X = _normalise(X)
 
         y_probas = _run_jobs(
             (
@@ -325,7 +358,7 @@ class Arsenal(BaseClassifier):
         probabilities = _aggregate_class_votes(
             y_probas,
             self.weights_,
-            X.shape[0],
+            len(X),
             self.n_classes_,
         )
         if self._weight_sum == 0:
@@ -366,7 +399,9 @@ class Arsenal(BaseClassifier):
         )
 
     def _fit_arsenal(self, X, y, return_train_estimates=False):
-        self.n_cases_, self.n_channels_, self.n_timepoints_ = X.shape
+        self.n_cases_ = len(X)
+        self.n_channels_ = X[0].shape[0]
+        self.n_timepoints_ = max(x.shape[1] for x in X)
         self._n_jobs = check_n_jobs(self.n_jobs)
 
         time_limit = self.time_limit_in_minutes * 60
@@ -392,9 +427,9 @@ class Arsenal(BaseClassifier):
             )
 
         if self.rocket_transform == "rocket":
-            base_rocket = Rocket(n_kernels=self.n_kernels)
+            base_rocket = _RandomLengthRocket(n_kernels=self.n_kernels)
             # Rocket convolves in float32; cast once, not once per member
-            X = Normalizer().fit_transform(X).astype(np.float32, copy=False)
+            X = _normalise(X)
         elif self.rocket_transform == "minirocket":
             base_rocket = MiniRocket(
                 n_kernels=self.n_kernels,

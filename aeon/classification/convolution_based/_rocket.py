@@ -91,8 +91,9 @@ class RocketClassifier(BaseClassifier):
     _tags = {
         "capability:multivariate": True,
         "capability:multithreading": True,
+        "capability:unequal_length": True,
         "algorithm_type": "convolution",
-        "X_inner_type": "numpy3D",
+        "X_inner_type": ["np-list", "numpy3D"],
     }
 
     def __init__(
