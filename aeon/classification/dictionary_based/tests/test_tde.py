@@ -1,9 +1,9 @@
 """Tests for the Temporal Dictionary Ensemble classifiers.
 
 Covers the ensemble train estimates, input validation, multivariate channel
-selection, pickling, the deprecated parameters, the numpy parameter-selection
-helper and the public histogram intersection function. The TDE-specific SFA
-transform has its own tests in test_tde_sfa.py.
+selection, unequal length series, pickling, the deprecated parameters, the numpy
+parameter-selection helper and the public histogram intersection function. The
+TDE-specific SFA transform has its own tests in test_tde_sfa.py.
 """
 
 import pickle
@@ -20,7 +20,10 @@ from aeon.classification.dictionary_based._tde import (
     histogram_intersection,
 )
 from aeon.datasets import load_unit_test
-from aeon.testing.data_generation import make_example_3d_numpy
+from aeon.testing.data_generation import (
+    make_example_3d_numpy,
+    make_example_3d_numpy_list,
+)
 
 
 def test_tde_oob_train_estimate():
@@ -90,6 +93,76 @@ def test_tde_multivariate():
     tde = IndividualTDE(max_channels=1, channel_threshold=0.0, random_state=0)
     tde._fit(X, y)
     assert len(tde._channels) == 1
+
+
+def test_individual_tde_list_input_uses_selected_channels():
+    """Test list input is sliced by channel index when channels are dropped.
+
+    The first channel is noise and is removed by channel selection, so the only
+    transformer kept belongs to the second channel.
+    """
+    rng = np.random.RandomState(0)
+    y = np.arange(20) % 2
+    X = rng.normal(size=(20, 2, 40))
+    X[:, 1] = np.sin(np.arange(40) * (y[:, None] + 1)) + 0.1 * X[:, 1]
+
+    expected = IndividualTDE(channel_threshold=1, random_state=0).fit(X, y)
+    tde = IndividualTDE(channel_threshold=1, random_state=0).fit(list(X), y)
+
+    assert expected._channels == tde._channels == [1]
+    for actual_bags, expected_bags in zip(
+        tde._transformed_data, expected._transformed_data
+    ):
+        np.testing.assert_array_equal(actual_bags, expected_bags)
+    np.testing.assert_array_equal(tde.predict(list(X)), y)
+
+
+@pytest.mark.parametrize("train_estimate_method", ["loocv", "oob"])
+def test_tde_unequal_length(train_estimate_method):
+    """Test the length handling options are searched for unequal length series.
+
+    The test series include one longer than any train series and one shorter than
+    the minimum window.
+    """
+    X, y = make_example_3d_numpy_list(
+        n_cases=20, min_n_timepoints=15, max_n_timepoints=40, random_state=0
+    )
+    tde = TemporalDictionaryEnsemble(
+        n_parameter_samples=14,
+        max_ensemble_size=14,
+        randomly_selected_params=12,
+        train_estimate_method=train_estimate_method,
+        random_state=0,
+    )
+    train_proba = tde.fit_predict_proba(X, y)
+
+    assert train_proba.shape == (20, 2)
+    np.testing.assert_allclose(train_proba.sum(axis=1), 1)
+    options = {(est.resize, est.pad) for est in tde.estimators_}
+    assert options == {(False, False), (True, False), (False, True)}
+
+    X_test = [np.tile(X[0], 3), X[1], X[2][:, :6]]
+    proba = tde.predict_proba(X_test)
+    assert proba.shape == (3, 2)
+    np.testing.assert_allclose(proba.sum(axis=1), 1)
+
+
+@pytest.mark.parametrize("n_channels", [1, 2])
+@pytest.mark.parametrize("params", [{}, {"resize": True}, {"pad": True}])
+def test_individual_tde_equal_length_fit_unequal_length_predict(params, n_channels):
+    """Test predicting on shorter and longer series after an equal length fit."""
+    X, y = make_example_3d_numpy(
+        n_cases=20, n_channels=n_channels, n_timepoints=40, random_state=0
+    )
+    tde = IndividualTDE(levels=3, random_state=0, **params).fit(X, y)
+
+    longer = [np.tile(x, 4) for x in X]
+    preds = tde.predict([X[0][:, :6], X[1][:, :25]] + longer)
+
+    assert len(preds) == 22
+    if not tde.resize:
+        # only the first 40 time points are used, which are the train series
+        np.testing.assert_array_equal(preds[2:], y)
 
 
 def test_tde_pickle():
