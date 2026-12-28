@@ -65,7 +65,9 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
     lambda_ : np.float32
         The ridge parameter selected using prevalidated log loss.
     scale_ : np.float32
-        The probability calibration scale selected during fitting.
+        The non-negative probability calibration scale selected during fitting. If 0,
+        the features did not improve the prevalidated log loss and the class
+        distribution of the training data is used for all predictions.
     coef_ : np.ndarray of shape (n_classes, n_atts_)
         Coefficients for each class and input feature. Features omitted due to low
         variance have coefficients of zero.
@@ -247,10 +249,17 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
             # use of Y_hat in place of Y_loocv in minimize gives "naive scaling"
 
             nll = result.fun
+            scale = np.float32(result.x.item())
+
+            # a negative scale would reverse the predictions, and as the loss is
+            # convex in the scale the best non-negative scale is then 0
+            if scale < 0:
+                scale = np.float32(0.0)
+                nll = _log_loss(np.zeros(1), Y_signed, Y_loocv, target_mean)
 
             if nll < best_loss:
                 best_loss = nll
-                calibration_scale = np.float32(result.x.item())
+                calibration_scale = scale
                 self.lambda_ = lambda_
                 alpha_hat_best = alpha_hat
 
