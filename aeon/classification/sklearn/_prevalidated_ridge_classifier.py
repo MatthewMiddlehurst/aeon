@@ -39,11 +39,12 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
     cross-validation to select the ridge parameter and calibrate the resulting class
     probabilities. This implementation is intended for 2D tabular input.
 
-    The method expects features to be appropriately centred and standardised. Feature
-    scaling is deliberately not performed internally, allowing the preprocessing to
-    be chosen for the data. For example, use ``StandardScaler`` in a pipeline as shown
-    below. Features with a standard deviation below ``1e-6`` are omitted during
-    fitting and assigned zero coefficients in ``coef_``.
+    The method expects features to be appropriately scaled. Feature scaling is
+    deliberately not performed internally, allowing the preprocessing to be chosen for
+    the data. For example, use ``StandardScaler`` in a pipeline as shown below. The
+    intercept is not penalised, so centring the features does not affect the model.
+    Features with a standard deviation below ``1e-6`` are omitted during fitting and
+    assigned zero coefficients in ``coef_``.
 
     Parameters
     ----------
@@ -91,7 +92,8 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
     Notes
     -----
     Directly adapted from the original implementation
-    https://github.com/angus924/preval with owner permission.
+    https://github.com/angus924/preval with owner permission. Unlike the original, the
+    intercept is not penalised and the calibration scale cannot be negative.
 
     Examples
     --------
@@ -173,7 +175,9 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
         self.mask_ = X.std(0) < 1e-6
         X = X[:, ~self.mask_]
 
-        X = np.hstack((np.ones((X.shape[0], 1), dtype=np.float32), X))
+        # centre X so that the intercept is not penalised
+        feature_mean = X.mean(0)
+        X = X - feature_mean
 
         n, p = X.shape
 
@@ -191,9 +195,9 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
         Y = Y - target_mean
 
         # svd via eigendecomposition
-        # on X^T X (for n >= p)
-        # on X X^T (for n < p)
-        if n >= p:
+        # on X^T X (for n > p)
+        # on X X^T (for n <= p)
+        if n > p:
             batch_size = 4_096
 
             G = np.zeros((p, p), dtype=np.float32)
@@ -205,39 +209,44 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
             U = (X @ V) * (1 / S)
 
         else:
+            # X is centred, so the ones vector is an eigenvector of G with eigenvalue 0,
+            # make it the only negative eigenvalue so it is first and can be dropped
             G = X @ X.T
-            S2, U = np.linalg.eigh(G)
-            S2 = S2.clip(EPS)
+            S2, U = np.linalg.eigh(G - np.trace(G) / n)
+            S2 = S2[1:].clip(EPS)
+            U = U[:, 1:]
             S = np.sqrt(S2)
             V = (X.T @ U) * (1 / S)
 
         R = U * S
-        R2 = R**2
         RTY = R.T @ Y
+        UTY = U.T @ Y
+        U2 = U**2
 
         best_loss = np.inf
         calibration_scale = np.float32(1.0)
         self.lambda_ = None
 
         for lambda_ in self.lambdas_:
-            alpha_hat = (1 / (S2[:, None] + lambda_)) * RTY
+            inv_S2 = 1 / (S2 + lambda_)
+            alpha_hat = inv_S2[:, None] * RTY
 
-            Y_hat = R @ alpha_hat
+            # loocv residuals, E / (1 - 1/n - diag_H) for "full fit" residuals E and
+            # hat matrix H
+            if n > p:
+                E = Y - R @ alpha_hat
+                diag_H = U2 @ (S2 * inv_S2)
+                E_loocv = E / (1 - 1 / n - diag_H[:, None]).clip(EPS)
+            else:
+                # U spans all centred targets, so the numerator and denominator are
+                # both multiples of lambda. Cancelling it avoids a ratio of rounding
+                # errors when the fit is close to interpolating the targets
+                E_loocv = (U @ (inv_S2[:, None] * UTY)) / (U2 @ inv_S2)[:, None]
 
-            # "full fit" residuals for given alpha
-            E = Y - Y_hat
-
-            # diagonal of hat matrix
-            diag_H = (R2 / (S2 + lambda_)).sum(1)
-
-            # loocv residuals
-            E_loocv = E / (1 - diag_H[:, None]).clip(EPS)
-
-            # difference between overall residuals and loocv residuals
-            delta = E_loocv - E
-
-            # loocv predictions
-            Y_loocv = Y_hat - delta
+            # loocv predictions of the feature term, (x_i - mean_-i) @ W_-i, where the
+            # mean and coefficients exclude case i. Y / (n - 1) removes the change in
+            # the mean of Y from excluding case i
+            Y_loocv = Y - E_loocv + Y / (n - 1)
 
             result = minimize(
                 fun=_log_loss,
@@ -246,7 +255,7 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
                 method="BFGS",
                 jac="2-point",
             )
-            # use of Y_hat in place of Y_loocv in minimize gives "naive scaling"
+            # use of R @ alpha_hat in place of Y_loocv in minimize gives "naive scaling"
 
             nll = result.fun
             scale = np.float32(result.x.item())
@@ -265,12 +274,10 @@ class PrevalidatedRidgeClassifier(ClassifierMixin, BaseEstimator):
 
         self.scale_ = calibration_scale
         self.lambda_ = np.float32(self.lambda_)
-        reference_coef = self.scale_ * (V @ alpha_hat_best)
-        self.intercept_ = target_mean + reference_coef[0]
-        self.coef_ = np.zeros(
-            (len(self.classes_), self.n_atts_), dtype=reference_coef.dtype
-        )
-        self.coef_[:, ~self.mask_] = reference_coef[1:].T
+        kept_coef = self.scale_ * (V @ alpha_hat_best)
+        self.intercept_ = target_mean - feature_mean @ kept_coef
+        self.coef_ = np.zeros((len(self.classes_), self.n_atts_), dtype=kept_coef.dtype)
+        self.coef_[:, ~self.mask_] = kept_coef.T
         self.best_loss_ = best_loss
         return self
 
