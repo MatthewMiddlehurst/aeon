@@ -126,43 +126,33 @@ def test_prevalidated_ridge_classifier_public_coefficients_reproduce_proba():
     np.testing.assert_allclose(clf.predict_proba(X), expected, atol=1e-6)
 
 
-def test_prevalidated_ridge_classifier_against_reference_implementation():
-    """Test probabilities against hard-coded output from the reference PreVal."""
-    X = np.array(
-        [
-            [0.0, 0.0, 2.0],
-            [0.0, 1.0, 2.0],
-            [1.0, 0.0, 2.0],
-            [1.0, 1.0, 2.0],
-            [2.0, 0.0, 2.0],
-            [2.0, 1.0, 2.0],
-        ],
-        dtype=np.float32,
-    )
-    y = np.array([0, 1, 2, 0, 1, 2])
-    X_test = np.array(
-        [[0.25, 0.75, 2.0], [1.5, 0.25, 2.0], [2.0, 1.0, 2.0]],
-        dtype=np.float32,
-    )
-    lambdas = np.logspace(-2, 2, 5).astype(np.float32)
+@pytest.mark.parametrize(
+    "X",
+    [
+        [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]],
+        np.zeros((6, 2)),
+    ],
+)
+def test_prevalidated_ridge_classifier_uninformative_features(X):
+    """Test class proportions are predicted if the features do not help the loss."""
+    clf = PrevalidatedRidgeClassifier().fit(X, [0, 1, 2, 0, 1, 2])
 
-    # Generated with https://github.com/angus924/preval as follows:
-    # from preval import PreVal
-    # reference = PreVal(lambdas=lambdas)
-    # reference.fit(X, y)
-    # print(repr(reference.predict_proba(X_test)))
-    reference_proba = np.array(
-        [
-            [1.0800920e-08, 1.0392226e-04, 9.9989605e-01],
-            [9.9787033e-01, 2.1251689e-03, 4.5259776e-06],
-            [9.9999517e-01, 4.8196589e-06, 2.3229221e-11],
-        ],
-        dtype=np.float32,
-    )
+    assert clf.scale_ >= 0
+    np.testing.assert_allclose(clf.best_loss_, 6 * np.log(3), rtol=1e-5)
+    np.testing.assert_allclose(clf.predict_proba(X), 1 / 3, rtol=1e-5)
 
-    clf = PrevalidatedRidgeClassifier(lambdas=lambdas).fit(X, y)
 
-    np.testing.assert_allclose(clf.predict_proba(X_test), reference_proba, rtol=1e-5)
+@pytest.mark.parametrize("n_atts", [5, 60])
+def test_prevalidated_ridge_classifier_shift_invariant(n_atts):
+    """Test adding a constant to the features does not change the predictions."""
+    rng = np.random.default_rng(0)
+    y = np.arange(40) % 2
+    X = rng.normal(size=(40, n_atts)) + y[:, None]
+
+    proba = PrevalidatedRidgeClassifier().fit(X, y).predict_proba(X)
+    shifted = PrevalidatedRidgeClassifier().fit(X + 10, y).predict_proba(X + 10)
+
+    np.testing.assert_allclose(shifted, proba, atol=1e-3)
 
 
 @pytest.mark.parametrize("lambdas", [[], [0.0, 1.0], [-1.0, 1.0], [1.0, np.inf]])
@@ -176,29 +166,42 @@ def test_prevalidated_ridge_classifier_invalid_lambdas(lambdas):
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])
-def test_prevalidated_ridge_classifier_best_loss_is_loocv_log_loss(n_classes):
-    """Test best_loss_ is the leave-one-out log loss at the chosen lambda."""
+@pytest.mark.parametrize("n_atts, lambda_", [(4, 1.0), (1000, 1e-3)])
+def test_prevalidated_ridge_classifier_against_leave_one_out(
+    n_classes, n_atts, lambda_
+):
+    """Test the fitted model and best_loss_ against refitting without each case."""
     rng = np.random.default_rng(0)
     y = np.repeat(np.arange(n_classes), [30, 15, 5][:n_classes])
-    X = rng.normal(size=(len(y), 4)) + y[:, None]
+    X = rng.normal(size=(len(y), n_atts)) + 0.3 * y[:, None] + 2
+    X[1] = X[0]
 
-    clf = PrevalidatedRidgeClassifier(lambdas=np.logspace(-2, 2, 5))
-    clf.fit(X, y)
+    clf = PrevalidatedRidgeClassifier(lambdas=[lambda_]).fit(X, y)
 
-    # leave-one-out predictions from the closed form of the ridge hat matrix
-    X1 = np.hstack((np.ones((len(y), 1)), X))
     Y = 2.0 * (y[:, None] == np.arange(n_classes)) - 1.0
-    Y_mean = Y.mean(0)
-    H = X1 @ np.linalg.solve(X1.T @ X1 + float(clf.lambda_) * np.eye(X1.shape[1]), X1.T)
-    Y_hat = H @ (Y - Y_mean)
-    E = (Y - Y_mean) - Y_hat
-    Y_loo = Y_hat - (E / (1 - np.diag(H))[:, None] - E)
 
-    Z = float(clf.scale_) * Y_loo + Y_mean
-    log_p = Z - np.log(np.exp(Z).sum(1, keepdims=True))
-    expected = -log_p[np.arange(len(y)), y].sum()
+    def _ridge_features(train, test):
+        """Ridge prediction without the intercept, centred on the train cases."""
+        X_mean = X[train].mean(0)
+        Xc = X[train] - X_mean
+        W = np.linalg.solve(
+            Xc.T @ Xc + lambda_ * np.eye(n_atts),
+            Xc.T @ (Y[train] - Y[train].mean(0)),
+        )
+        return (X[test] - X_mean) @ W
 
-    np.testing.assert_allclose(clf.best_loss_, expected, rtol=1e-3)
+    def _log_proba(features):
+        Z = float(clf.scale_) * features + Y.mean(0)
+        return Z - np.log(np.exp(Z).sum(1, keepdims=True))
+
+    cases = np.arange(len(y))
+    loo = np.array([_ridge_features(np.delete(cases, i), i) for i in cases])
+    expected_loss = -_log_proba(loo)[cases, y].sum()
+    expected_proba = np.exp(_log_proba(_ridge_features(cases, cases)))
+
+    assert clf.scale_ > 0
+    np.testing.assert_allclose(clf.best_loss_, expected_loss, rtol=1e-3)
+    np.testing.assert_allclose(clf.predict_proba(X), expected_proba, atol=1e-3)
 
 
 @pytest.mark.parametrize(
